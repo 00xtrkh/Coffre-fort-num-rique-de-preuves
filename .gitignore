@@ -221,3 +221,37 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Variantes locales des fichiers d’environnement
+.env.*
+!.env.example
+
+# Clés privées et conteneurs de certificats
+*.key
+*.pem
+*.p12
+*.pfx
+*.ppk
+id_dsa
+id_ecdsa
+id_ed25519
+id_rsa
+
+# Données locales, jeux de données biométriques et preuves
+data/
+datasets/
+biometric_data/
+donnees_biometriques/
+evidence/
+preuves/
+uploads/
+storage/
+
+# Journaux locaux et rotations
+logs/
+*.log.*
+
+# React / Vite
+node_modules/
+.vite/
+coverage/

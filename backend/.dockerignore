@@ -1,0 +1,44 @@
+# Environnements virtuels et caches
+**/.venv
+**/venv
+**/env
+**/ENV
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.cache
+
+# Secrets et clés privées
+**/.env*
+**/secrets
+**/keys
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.ppk
+**/id_dsa
+**/id_ecdsa
+**/id_ed25519
+**/id_rsa
+
+# Données et fichiers générés
+**/data
+**/datasets
+**/biometric_data
+**/donnees_biometriques
+**/evidence
+**/preuves
+**/uploads
+**/storage
+**/logs
+**/*.log
+**/*.log.*
+**/build
+**/dist
+**/htmlcov
+**/.coverage*
+**/node_modules
+.git

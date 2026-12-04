@@ -26,6 +26,8 @@ Les quatre modules métier sont réservés aux responsabilités suivantes.
 - `stockage/` accueille l’accès à la base de données, la gestion des preuves, leur contrôle d’intégrité et le journal d’audit chaîné et signé.
 - `decision/` accueille la normalisation et la fusion des scores, la décision d’accès et l’orchestration des opérations.
 
+Le [contrat de journalisation](docs/journalisation.md) explique comment utiliser `ecrire_journal()` depuis les modules métier.
+
 ## Prérequis
 
 - Python 3.14.6 avec `venv` et `pip`. La commande `py -3.14 --version` doit afficher `Python 3.14.6`.

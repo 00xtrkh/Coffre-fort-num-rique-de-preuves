@@ -26,8 +26,11 @@ from app.biometrie.descripteurs import (
     creer_gabarit_empreinte,
     creer_gabarit_visage,
 )
-from app.securite.chiffrement import chiffrer_gabarit
+from app.securite.chiffrement import chiffrer_gabarit, chiffrer_secret
+from app.securite.mot_de_passe import hacher
+from app.securite.totp import code_actuel, generer_secret, uri_provisionnement
 from app.stockage.database import (
+    AccesAlternatif,
     Agent,
     GabaritBiometrique,
     Role,
@@ -72,7 +75,9 @@ def _role_deposant(db) -> Role:
     return role
 
 
-def creer_agent(visage: Path, empreinte: Path) -> tuple[Agent, bytes]:
+def creer_agent(
+    visage: Path, empreinte: Path, mot_de_passe: str
+) -> tuple[Agent, bytes, str, str]:
     init_db()
     with SessionLocal() as db:
         role = _role_deposant(db)
@@ -121,18 +126,41 @@ def creer_agent(visage: Path, empreinte: Path) -> tuple[Agent, bytes]:
         db.commit()
         db.refresh(agent)
 
+        # Méthode alternative F8 : mot de passe Argon2id + secret TOTP chiffré.
+        secret_totp = generer_secret()
+        secret_chiffre, iv_secret = chiffrer_secret(secret_totp.encode())
+        acces = db.get(AccesAlternatif, agent.id)
+        if acces is None:
+            acces = AccesAlternatif(
+                agent_id=agent.id,
+                mot_de_passe_hash=hacher(mot_de_passe),
+                totp_secret_chiffre=secret_chiffre,
+                iv=iv_secret,
+                actif=True,
+            )
+            db.add(acces)
+        else:
+            acces.mot_de_passe_hash = hacher(mot_de_passe)
+            acces.totp_secret_chiffre = secret_chiffre
+            acces.iv = iv_secret
+            acces.actif = True
+        db.commit()
+
         graine = cle.private_bytes(
             serialization.Encoding.Raw,
             serialization.PrivateFormat.Raw,
             serialization.NoEncryption(),
         )
-        return agent, graine
+        return agent, graine, mot_de_passe, secret_totp
 
 
 def main() -> int:
     analyseur = argparse.ArgumentParser(description=__doc__)
     analyseur.add_argument("visage", nargs="?", default=str(DEMO / "visage.png"))
     analyseur.add_argument("empreinte", nargs="?", default=str(DEMO / "empreinte.png"))
+    analyseur.add_argument(
+        "--mot-de-passe", default=os.getenv("DEMO_PASSWORD", "demo-password")
+    )
     arguments = analyseur.parse_args()
 
     visage = Path(arguments.visage)
@@ -142,12 +170,20 @@ def main() -> int:
             print(f"Image introuvable : {chemin}", file=sys.stderr)
             return 1
 
-    agent, graine = creer_agent(visage, empreinte)
+    agent, graine, mot_de_passe, secret_totp = creer_agent(
+        visage, empreinte, arguments.mot_de_passe
+    )
     print("Agent de démonstration prêt.")
-    print(f"agent_id  = {agent.id}")
-    print(f"graine    = {base64.urlsafe_b64encode(graine).decode()}")
-    print(f"visage    = {visage}")
-    print(f"empreinte = {empreinte}")
+    print(f"agent_id     = {agent.id}")
+    print(f"graine       = {base64.urlsafe_b64encode(graine).decode()}")
+    print(f"visage       = {visage}")
+    print(f"empreinte    = {empreinte}")
+    print()
+    print("Méthode alternative (démo uniquement) :")
+    print(f"mot_de_passe = {mot_de_passe}")
+    print(f"totp_secret  = {secret_totp}")
+    print(f"otpauth      = {uri_provisionnement(secret_totp, agent.pseudonyme)}")
+    print(f"code_actuel  = {code_actuel(secret_totp)}")
     print()
     print("Ouvrez http://localhost:5173 puis utilisez ces valeurs et ces images.")
     return 0

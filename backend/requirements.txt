@@ -8,3 +8,9 @@ SQLAlchemy>=2.0,<3.0
 psycopg[binary]>=3.2,<4.0
 python-dotenv>=1.0,<2.0
 cryptography>=43.0,<47.0
+
+# Biométrie (Nissrin)
+numpy>=2.0,<3.0
+opencv-python-headless>=4.10
+insightface>=0.7
+onnxruntime>=1.20

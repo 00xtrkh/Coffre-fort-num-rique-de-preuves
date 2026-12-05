@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 
 from .api.health import router as health_router
+from .api.preuves import router as preuves_router
+from .stockage.database import init_db
+
 
 app = FastAPI(
     title="Coffre-fort numérique de preuves",
@@ -9,3 +12,10 @@ app = FastAPI(
 )
 
 app.include_router(health_router)
+app.include_router(preuves_router)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    # Socle SQL d'Aya : les migrations complètes pourront être ajoutées ensuite.
+    init_db()

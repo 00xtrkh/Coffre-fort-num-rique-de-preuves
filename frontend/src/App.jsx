@@ -252,6 +252,10 @@ export default function App() {
           </li>
           <li>Obtenir un défi, choisir ces deux fichiers, puis s'authentifier.</li>
         </ol>
+        <p className="hint">
+          Images réelles : Olivetti Faces (visage) et SOCOFing (empreinte), voir
+          frontend/DATASETS.md.
+        </p>
         <p className="hint">{MESSAGE_GENERIQUE}</p>
       </section>
     </main>

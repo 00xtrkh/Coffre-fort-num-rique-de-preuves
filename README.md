@@ -82,7 +82,7 @@ Avec Docker Compose, le service `frontend` est construit avec Vite puis servi pa
 docker compose up --build --wait
 ```
 
-Créez un agent de démonstration puis utilisez l’`agent_id` et la graine affichés avec les images `visage.png` / `empreinte.png` proposées par l’interface.
+Créez un agent de démonstration puis utilisez l’`agent_id` et la graine affichés avec les images `visage.png` / `empreinte.png` proposées par l’interface. Ces deux images sont de vrais échantillons issus des jeux de données Olivetti Faces et SOCOFing (voir [`frontend/DATASETS.md`](frontend/DATASETS.md)).
 
 ```bash
 docker compose exec backend python -m scripts.creer_agent_demo

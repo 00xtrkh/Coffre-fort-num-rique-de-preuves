@@ -1,18 +1,13 @@
-"""Fusion des scores et décision d'accès (F2)."""
+"""Fusion des scores et décision d'accès (F2) sur les modalités réelles."""
 
 import os
 from dataclasses import dataclass
 
-from ..biometrie.descripteurs import (
-    comparer,
-    deserialiser,
-    extraire_empreinte,
-    extraire_visage,
-)
+from ..biometrie.descripteurs import comparer_empreinte, comparer_visage
 
-EXTRACTEURS = {
-    "VISAGE": extraire_visage,
-    "EMPREINTE": extraire_empreinte,
+COMPARATEURS = {
+    "VISAGE": comparer_visage,
+    "EMPREINTE": comparer_empreinte,
 }
 
 
@@ -30,7 +25,7 @@ def seuil() -> float:
 def _poids() -> dict[str, float]:
     poids = {
         modalite: float(os.getenv(f"AUTH_POIDS_{modalite}", "0.5"))
-        for modalite in EXTRACTEURS
+        for modalite in COMPARATEURS
     }
     total = sum(poids.values())
     if total <= 0:
@@ -41,19 +36,19 @@ def _poids() -> dict[str, float]:
 def evaluer(
     gabarits: dict[str, bytes], captures: dict[str, bytes]
 ) -> ResultatAuthentification:
-    """Compare chaque modalité puis fusionne les scores normalisés."""
+    """Compare chaque modalité réelle puis fusionne les scores normalisés."""
 
     scores: dict[str, float] = {}
-    for modalite, extraire in EXTRACTEURS.items():
+    for modalite, comparer in COMPARATEURS.items():
         gabarit = gabarits.get(modalite)
         capture = captures.get(modalite)
         if gabarit is None or capture is None:
             scores[modalite] = 0.0
             continue
-        scores[modalite] = comparer(deserialiser(gabarit), extraire(capture))
+        scores[modalite] = comparer(gabarit, capture)
 
     poids = _poids()
-    score_fusion = sum(scores[modalite] * poids[modalite] for modalite in EXTRACTEURS)
+    score_fusion = sum(scores[modalite] * poids[modalite] for modalite in COMPARATEURS)
     return ResultatAuthentification(
         accepte=score_fusion >= seuil(),
         scores=scores,

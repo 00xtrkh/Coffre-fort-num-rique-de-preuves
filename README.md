@@ -82,11 +82,19 @@ Avec Docker Compose, le service `frontend` est construit avec Vite puis servi pa
 docker compose up --build --wait
 ```
 
-Créez un agent de démonstration puis utilisez l’`agent_id` et la graine affichés avec les images `visage.png` / `empreinte.png` proposées par l’interface. Ces deux images sont de vrais échantillons issus des jeux de données Olivetti Faces et SOCOFing (voir [`frontend/DATASETS.md`](frontend/DATASETS.md)).
+Créez un agent de démonstration puis utilisez l’`agent_id` et la graine affichés avec les images `visage.png` / `empreinte.png` proposées par l’interface. Ces deux images sont de vrais échantillons issus des jeux de données LFW et SOCOFing (voir [`frontend/DATASETS.md`](frontend/DATASETS.md)).
 
 ```bash
 docker compose exec backend python -m scripts.creer_agent_demo
 ```
+
+Le premier appel au visage télécharge le modèle InsightFace `buffalo_l` (~300 Mo) dans `INSIGHTFACE_ROOT` (volume `insightface_models`). Pour le pré-télécharger :
+
+```bash
+docker compose exec backend python -m scripts.telecharger_modele_visage
+```
+
+Hors Docker, installez la biométrie après les dépendances (`pip install -r backend/requirements.txt`) puis `pip install --no-deps "insightface==2.1"` (OpenCV headless évite la dépendance libGL).
 
 Ouvrez [http://localhost:5173](http://localhost:5173).
 

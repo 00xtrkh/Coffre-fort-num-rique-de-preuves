@@ -1,16 +1,19 @@
 import base64
+import importlib.util
 from datetime import UTC, datetime, timedelta
-from io import BytesIO
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import delete, select, update
 
-from app.biometrie.descripteurs import extraire_empreinte, extraire_visage, serialiser
+from app.biometrie.descripteurs import (
+    creer_gabarit_empreinte,
+    creer_gabarit_visage,
+)
 from app.main import app
 from app.securite.chiffrement import chiffrer_gabarit
 from app.securite.jetons import decoder_jeton
@@ -26,24 +29,13 @@ from app.stockage.database import (
 )
 
 ROLE_IDS = {"DEPOSANT": 1, "ENQUETEUR": 2, "ADMINISTRATEUR": 3, "AUDITEUR": 4}
-TAILLE = (64, 64)
-
-
-def _image(motif: str) -> bytes:
-    image = Image.new("L", TAILLE)
-    pixels = image.load()
-    for x in range(TAILLE[0]):
-        for y in range(TAILLE[1]):
-            if motif == "vertical":
-                actif = (x // 8) % 2 == 0
-            elif motif == "horizontal":
-                actif = (y // 8) % 2 == 0
-            else:
-                actif = ((x + y) // 8) % 2 == 0
-            pixels[x, y] = 255 if actif else 0
-    tampon = BytesIO()
-    image.save(tampon, format="PNG")
-    return tampon.getvalue()
+FIXTURES = Path(__file__).parent / "fixtures"
+VISAGE = FIXTURES / "visage_a1.jpg"
+EMPREINTE = FIXTURES / "empreinte_reelle.png"
+INSIGHTFACE_INSTALLE = importlib.util.find_spec("insightface") is not None
+besoin_modele = pytest.mark.skipif(
+    not INSIGHTFACE_INSTALLE, reason="InsightFace (modèle ArcFace) non installé"
+)
 
 
 def _role(db, nom: str) -> Role:
@@ -58,6 +50,7 @@ def _role(db, nom: str) -> Role:
 def _seed_agent(
     db,
     statut: str = "ACTIF",
+    avec_gabarits: bool = True,
     visage: bytes | None = None,
     empreinte: bytes | None = None,
 ) -> tuple[Agent, Ed25519PrivateKey, bytes, bytes]:
@@ -74,14 +67,25 @@ def _seed_agent(
         cle_publique=publique,
     )
     db.add(agent)
+    db.flush()
 
-    visage = visage or _image("vertical")
-    empreinte = empreinte or _image("diagonal")
-    for modalite, contenu, extraire in (
-        ("VISAGE", visage, extraire_visage),
-        ("EMPREINTE", empreinte, extraire_empreinte),
-    ):
-        chiffre, iv = chiffrer_gabarit(serialiser(extraire(contenu)))
+    if avec_gabarits:
+        visage = visage or VISAGE.read_bytes()
+        empreinte = empreinte or EMPREINTE.read_bytes()
+        gabarits = {
+            "VISAGE": creer_gabarit_visage(visage),
+            "EMPREINTE": creer_gabarit_empreinte(empreinte),
+        }
+    else:
+        visage = visage or b"visage-factice"
+        empreinte = empreinte or b"empreinte-factice"
+        gabarits = {
+            "VISAGE": b"gabarit-visage-factice",
+            "EMPREINTE": b"gabarit-empreinte-factice",
+        }
+
+    for modalite, gabarit in gabarits.items():
+        chiffre, iv = chiffrer_gabarit(gabarit)
         db.add(
             GabaritBiometrique(
                 id=str(uuid4()),
@@ -107,7 +111,7 @@ def _signer(
 
 def _fichiers(visage: bytes, empreinte: bytes) -> dict:
     return {
-        "visage": ("visage.png", visage, "image/png"),
+        "visage": ("visage.jpg", visage, "image/jpeg"),
         "empreinte": ("empreinte.png", empreinte, "image/png"),
     }
 
@@ -164,6 +168,7 @@ def _base_propre():
     yield
 
 
+@besoin_modele
 def test_authentification_reussie_retourne_un_jeton_court() -> None:
     with SessionLocal() as db:
         agent, cle, visage, empreinte = _seed_agent(db)
@@ -183,6 +188,7 @@ def test_authentification_reussie_retourne_un_jeton_court() -> None:
     assert _actions(agent.id) == ["AUTH_OK"]
 
 
+@besoin_modele
 def test_rejeu_du_meme_nonce_refuse() -> None:
     with SessionLocal() as db:
         agent, cle, visage, empreinte = _seed_agent(db)
@@ -200,7 +206,7 @@ def test_rejeu_du_meme_nonce_refuse() -> None:
 
 def test_nonce_expire_refuse() -> None:
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db)
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
 
     with TestClient(app) as client:
         defi = _defi(client, agent)
@@ -220,7 +226,7 @@ def test_nonce_expire_refuse() -> None:
 
 def test_signature_invalide_refusee() -> None:
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db)
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
 
     mauvaise_cle = Ed25519PrivateKey.generate()
     with TestClient(app) as client:
@@ -237,7 +243,7 @@ def test_signature_invalide_refusee() -> None:
 
 def test_signature_liee_aux_captures() -> None:
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db)
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
 
     with TestClient(app) as client:
         defi = _defi(client, agent)
@@ -247,8 +253,8 @@ def test_signature_liee_aux_captures() -> None:
             agent,
             cle,
             defi,
-            _image("horizontal"),
-            _image("vertical"),
+            b"autres-octets-visage",
+            b"autres-octets-empreinte",
             signature=signature,
         )
 
@@ -258,7 +264,7 @@ def test_signature_liee_aux_captures() -> None:
 
 def test_agent_suspendu_refuse() -> None:
     with SessionLocal() as db:
-        agent, _, _, _ = _seed_agent(db, statut="SUSPENDU")
+        agent, _, _, _ = _seed_agent(db, statut="SUSPENDU", avec_gabarits=False)
 
     with TestClient(app) as client:
         response = client.post("/auth/defi", json={"agent_id": agent.id})
@@ -267,15 +273,21 @@ def test_agent_suspendu_refuse() -> None:
     assert "AUTH_REFUS" in _actions(agent.id)
 
 
-def test_score_sous_le_seuil_refuse() -> None:
+def test_score_sous_le_seuil_refuse(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.decision import authentification
+
+    monkeypatch.setattr(
+        authentification,
+        "COMPARATEURS",
+        {"VISAGE": lambda gabarit, capture: 0.1, "EMPREINTE": lambda gabarit, capture: 0.1},
+    )
+
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db)
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
 
     with TestClient(app) as client:
         defi = _defi(client, agent)
-        response = _verifier(
-            client, agent, cle, defi, _image("horizontal"), _image("vertical")
-        )
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
 
     assert response.status_code == 401
     assert "AUTH_REFUS" in _actions(agent.id)
@@ -287,7 +299,7 @@ def test_verrouillage_apres_n_echecs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH_DUREE_VERROU", "600")
 
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db)
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
 
     mauvaise_cle = Ed25519PrivateKey.generate()
     with TestClient(app) as client:
@@ -311,7 +323,7 @@ def test_verrouillage_apres_n_echecs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_capture_invalide_ne_compte_pas_comme_echec() -> None:
     with SessionLocal() as db:
-        agent, cle, _, _ = _seed_agent(db)
+        agent, cle, _, _ = _seed_agent(db, avec_gabarits=False)
 
     with TestClient(app) as client:
         defi = _defi(client, agent)

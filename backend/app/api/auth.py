@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..biometrie.descripteurs import ErreurBiometrie
+from ..biometrie.erreurs import QualiteInsuffisante
 from ..decision.authentification import evaluer
 from ..securite.chiffrement import dechiffrer_gabarit
 from ..securite.jetons import creer_jeton, duree_jeton_secondes
@@ -176,7 +176,7 @@ async def verifier(
 
     try:
         resultat = evaluer(_charger_gabarits(db, agent.id), captures)
-    except ErreurBiometrie as exc:
+    except QualiteInsuffisante as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Capture invalide"
         ) from exc

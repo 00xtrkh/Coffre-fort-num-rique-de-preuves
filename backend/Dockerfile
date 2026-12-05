@@ -1,12 +1,17 @@
 FROM python:3.14.6-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    INSIGHTFACE_ROOT=/app/models/insightface \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
 
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip install --no-cache-dir --no-deps "insightface==2.1" \
     && groupadd --system app \
     && useradd --system --gid app --no-create-home app
 
@@ -14,7 +19,8 @@ COPY app/ ./app/
 COPY tests/ ./tests/
 COPY scripts/ ./scripts/
 
-RUN mkdir -p /app/storage && chown app:app /app/storage
+RUN mkdir -p /app/storage /app/models/insightface \
+    && chown -R app:app /app/storage /app/models
 
 USER app:app
 

@@ -23,9 +23,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import delete, select
 
 from app.biometrie.descripteurs import (
-    extraire_empreinte,
-    extraire_visage,
-    serialiser,
+    creer_gabarit_empreinte,
+    creer_gabarit_visage,
 )
 from app.securite.chiffrement import chiffrer_gabarit
 from app.stockage.database import (
@@ -59,8 +58,8 @@ def _dossier_demo() -> Path:
 DEMO = _dossier_demo()
 
 MODALITES = (
-    ("VISAGE", extraire_visage),
-    ("EMPREINTE", extraire_empreinte),
+    ("VISAGE", creer_gabarit_visage),
+    ("EMPREINTE", creer_gabarit_empreinte),
 )
 
 
@@ -108,8 +107,8 @@ def creer_agent(visage: Path, empreinte: Path) -> tuple[Agent, bytes]:
             )
 
         contenus = {"VISAGE": visage.read_bytes(), "EMPREINTE": empreinte.read_bytes()}
-        for modalite, extraire in MODALITES:
-            chiffre, iv = chiffrer_gabarit(serialiser(extraire(contenus[modalite])))
+        for modalite, creer_gabarit in MODALITES:
+            chiffre, iv = chiffrer_gabarit(creer_gabarit(contenus[modalite]))
             db.add(
                 GabaritBiometrique(
                     id=str(uuid.uuid4()),

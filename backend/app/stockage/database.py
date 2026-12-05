@@ -5,15 +5,98 @@ Les tables suivent le dictionnaire de données de la conception, section 3.
 
 import os
 from collections.abc import Generator
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import DateTime, LargeBinary, String, create_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+    create_engine,
+)
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Session,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
 from sqlalchemy.pool import StaticPool
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class Role(Base):
+    """Rôles RBAC de la conception, section 3.1."""
+
+    __tablename__ = "role"
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    nom: Mapped[str] = mapped_column(String(30), unique=True)
+
+    agents: Mapped[list["Agent"]] = relationship(back_populates="role")
+
+
+class Agent(Base):
+    """Personne habilitée, identifiée par un pseudonyme et une clé Ed25519."""
+
+    __tablename__ = "agent"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    pseudonyme: Mapped[str] = mapped_column(String(40), unique=True)
+    role_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("role.id"))
+    statut: Mapped[str] = mapped_column(String(15), default="EN_ENROLEMENT")
+    cle_publique: Mapped[bytes] = mapped_column(LargeBinary)
+    date_fin_habilitation: Mapped[date | None] = mapped_column(Date, nullable=True)
+    echecs_consecutifs: Mapped[int] = mapped_column(Integer, default=0)
+    verrouille_jusqua: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    role: Mapped[Role] = relationship(back_populates="agents")
+    gabarits: Mapped[list["GabaritBiometrique"]] = relationship(
+        back_populates="agent", cascade="all, delete-orphan"
+    )
+
+
+class GabaritBiometrique(Base):
+    """Référence biométrique chiffrée; jamais d'image brute."""
+
+    __tablename__ = "gabarit_biometrique"
+    __table_args__ = (UniqueConstraint("agent_id", "modalite"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    modalite: Mapped[str] = mapped_column(String(10))
+    gabarit_chiffre: Mapped[bytes] = mapped_column(LargeBinary)
+    iv: Mapped[bytes] = mapped_column(LargeBinary)
+
+    agent: Mapped[Agent] = relationship(back_populates="gabarits")
+
+
+class DefiNonce(Base):
+    """Défi anti-rejeu à usage unique."""
+
+    __tablename__ = "defi_nonce"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    expire_a: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    utilise: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Preuve(Base):
@@ -34,6 +117,27 @@ class Preuve(Base):
     date_depot: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+
+
+class JournalAudit(Base):
+    """Journal d'audit en ajout seul, chaîné par hash (voir F6)."""
+
+    __tablename__ = "journal_audit"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    agent_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    action: Mapped[str] = mapped_column(String(50))
+    ressource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    horodatage: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    hash_precedent: Mapped[str] = mapped_column(String(64))
+    hash_entree: Mapped[str] = mapped_column(String(64))
+    signature: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 def _database_url() -> str:

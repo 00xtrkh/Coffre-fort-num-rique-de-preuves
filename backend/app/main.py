@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from .api.auth import router as auth_router
 from .api.health import router as health_router
 from .api.preuves import router as preuves_router
 from .stockage.database import init_db
@@ -12,6 +13,7 @@ app = FastAPI(
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(preuves_router)
 
 

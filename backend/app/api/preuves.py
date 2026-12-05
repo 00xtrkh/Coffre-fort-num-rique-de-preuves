@@ -2,11 +2,13 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..securite.jetons import PORTEE_COMPLETE, PORTEE_CONSULTATION
+from ..securite.rbac import exiger_role
 from ..stockage.database import Preuve, get_db
 from ..stockage.depot import consulter_preuve, deposer_preuve
 from ..stockage.fichiers import FichierPreuveError
@@ -20,28 +22,18 @@ class RecuPreuve(BaseModel):
     nom_fichier: str
 
 
-def role_temporaire(x_role: Annotated[str | None, Header()] = None) -> str:
-    """Point d'intégration F2 : Tarik remplacera ce header par le JWT/RBAC."""
-
-    # Tâche F3/F4 : les rôles autorisés viennent du cahier des charges.
-    # Dépendance Tarik (F2) : ce header n'est pas une authentification réelle.
-    return x_role or ""
-
-
 @router.post("", response_model=RecuPreuve, status_code=status.HTTP_201_CREATED)
 async def deposer(
     fichier: Annotated[UploadFile, File(...)],
     db: Annotated[Session, Depends(get_db)],
-    role: Annotated[str, Depends(role_temporaire)],
+    claims: Annotated[
+        dict, Depends(exiger_role("DEPOSANT", portees=(PORTEE_COMPLETE,)))
+    ],
 ) -> RecuPreuve:
     """F3 : chiffre un fichier, calcule son hash et renvoie le reçu."""
 
-    if role != "DEPOSANT":
-        raise HTTPException(status_code=403, detail="Rôle insuffisant")
-    # F2 fournira plus tard l'identifiant réel de l'agent dans le JWT.
-    agent_id = "agent-temporaire"
     try:
-        preuve = await deposer_preuve(db, fichier, agent_id)
+        preuve = await deposer_preuve(db, fichier, claims["sub"])
     except FichierPreuveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -55,12 +47,19 @@ async def deposer(
 def consulter(
     preuve_id: str,
     db: Annotated[Session, Depends(get_db)],
-    role: Annotated[str, Depends(role_temporaire)],
+    claims: Annotated[
+        dict,
+        Depends(
+            exiger_role(
+                "DEPOSANT",
+                "ENQUETEUR",
+                portees=(PORTEE_COMPLETE, PORTEE_CONSULTATION),
+            )
+        ),
+    ],
 ) -> StreamingResponse:
     """F4 : vérifie l'intégrité avant de servir une preuve déchiffrée."""
 
-    if role not in {"DEPOSANT", "ENQUETEUR"}:
-        raise HTTPException(status_code=403, detail="Rôle insuffisant")
     preuve = db.get(Preuve, preuve_id)
     if preuve is None:
         raise HTTPException(status_code=404, detail="Preuve introuvable")

@@ -8,8 +8,10 @@ from fastapi import Header, HTTPException, status
 from .jetons import ErreurJeton, decoder_jeton
 
 
-def exiger_role(*roles: str) -> Callable[..., dict]:
-    """Construit une dépendance FastAPI exigeant l'un des rôles fournis."""
+def exiger_role(
+    *roles: str, portees: tuple[str, ...] | None = None
+) -> Callable[..., dict]:
+    """Construit une dépendance FastAPI exigeant un rôle et/ou une portée."""
 
     def dependance(
         authorization: Annotated[str | None, Header()] = None,
@@ -32,6 +34,11 @@ def exiger_role(*roles: str) -> Callable[..., dict]:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Rôle insuffisant",
+            )
+        if portees is not None and claims.get("portee") not in portees:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Portée insuffisante",
             )
         return claims
 

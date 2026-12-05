@@ -11,6 +11,10 @@ class ErreurJeton(ValueError):
     pass
 
 
+PORTEE_COMPLETE = "COMPLETE"
+PORTEE_CONSULTATION = "CONSULTATION"
+
+
 def duree_jeton_secondes() -> int:
     return int(os.getenv("AUTH_DUREE_JETON", "300"))
 
@@ -22,15 +26,29 @@ def _secret() -> str:
     return secret
 
 
-def creer_jeton(agent) -> str:
+def creer_jeton(
+    agent,
+    *,
+    portee: str = PORTEE_COMPLETE,
+    duree_secondes: int | None = None,
+    claims_supplementaires: dict | None = None,
+) -> str:
     maintenant = datetime.now(UTC)
     payload = {
         "sub": agent.id,
         "pseudonyme": agent.pseudonyme,
         "role": agent.role.nom,
+        "portee": portee,
         "iat": maintenant,
-        "exp": maintenant + timedelta(seconds=duree_jeton_secondes()),
+        "exp": maintenant
+        + timedelta(
+            seconds=duree_secondes
+            if duree_secondes is not None
+            else duree_jeton_secondes()
+        ),
     }
+    if claims_supplementaires:
+        payload.update(claims_supplementaires)
     return jwt.encode(payload, _secret(), algorithm="HS256")
 
 

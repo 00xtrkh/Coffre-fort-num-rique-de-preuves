@@ -47,3 +47,16 @@ def dechiffrer_gabarit(gabarit_chiffre: bytes, iv: bytes) -> bytes:
         return AESGCM(cle_maitre_biometrique()).decrypt(iv, gabarit_chiffre, None)
     except (InvalidTag, ValueError) as exc:
         raise ErreurChiffrement("Gabarit biométrique illisible") from exc
+
+
+def chiffrer_secret(secret: bytes) -> tuple[bytes, bytes]:
+    """Chiffre un secret (ex. graine TOTP) avec la même clé maître."""
+
+    return chiffrer_gabarit(secret)
+
+
+def dechiffrer_secret(secret_chiffre: bytes, iv: bytes) -> bytes:
+    try:
+        return dechiffrer_gabarit(secret_chiffre, iv)
+    except ErreurChiffrement as exc:
+        raise ErreurChiffrement("Secret alternatif illisible") from exc

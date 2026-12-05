@@ -140,6 +140,45 @@ class JournalAudit(Base):
     signature: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class AccesAlternatif(Base):
+    """Identifiants de la méthode alternative (F8) : mot de passe + TOTP."""
+
+    __tablename__ = "acces_alternatif"
+
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), primary_key=True
+    )
+    mot_de_passe_hash: Mapped[str] = mapped_column(String(255))
+    totp_secret_chiffre: Mapped[bytes] = mapped_column(LargeBinary)
+    iv: Mapped[bytes] = mapped_column(LargeBinary)
+    actif: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class DemandeAccesAlterne(Base):
+    """Demande d'accès dégradé soumise à validation d'un second agent."""
+
+    __tablename__ = "demande_acces_alterne"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    demandeur_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    validateur_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    statut: Mapped[str] = mapped_column(String(15), default="EN_ATTENTE")
+    motif: Mapped[str] = mapped_column(String(255))
+    date_demande: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    expire_a: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    date_decision: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    utilisations: Mapped[int] = mapped_column(Integer, default=0)
+    quota_utilisations: Mapped[int] = mapped_column(Integer, default=1)
+
+
 def _database_url() -> str:
     configured_url = os.getenv("DATABASE_URL")
     if configured_url:

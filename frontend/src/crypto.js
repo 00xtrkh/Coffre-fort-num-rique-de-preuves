@@ -70,6 +70,15 @@ export async function signerCaptures(nonceB64, visage, empreinte, graineB64) {
   return b64urlEncode(signature);
 }
 
+export async function signerNonce(nonceB64, graineB64) {
+  const cle = await importerCleEd25519(graineB64);
+  const nonce = b64urlDecode(nonceB64);
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", cle, nonce)
+  );
+  return b64urlEncode(signature);
+}
+
 export function decoderChargeJwt(jeton) {
   const charge = jeton.split(".")[1];
   if (!charge) throw new Error("JWT illisible.");

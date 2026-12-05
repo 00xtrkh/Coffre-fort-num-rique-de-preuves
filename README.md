@@ -98,6 +98,30 @@ Hors Docker, installez la biométrie après les dépendances (`pip install -r ba
 
 Ouvrez [http://localhost:5173](http://localhost:5173).
 
+## Méthode alternative non biométrique (F8)
+
+Si le capteur biométrique est indisponible, un **second agent authentifié par biométrie** valide la demande, puis l’agent demandeur fournit **mot de passe (Argon2id) + code TOTP + signature Ed25519 du nonce**. Il reçoit un JWT court de portée `CONSULTATION` : la consultation est autorisée, le dépôt, l’export et le transfert sont refusés (`403`).
+
+Routes exposées :
+
+- `POST /auth/alternatif/demande`
+- `POST /auth/alternatif/{demande_id}/valider` (JWT biométrique du second agent)
+- `POST /auth/alternatif/verifier`
+
+L’onglet **Mode dégradé (F8)** du frontend suit ces trois étapes. Le script de démonstration configure aussi un mot de passe et un secret TOTP et affiche l’URI otpauth :
+
+```bash
+docker compose exec backend python -m scripts.creer_agent_demo
+```
+
+Pour configurer un agent existant :
+
+```bash
+docker compose exec backend python -m scripts.configurer_acces_alternatif --agent-id <uuid> --mot-de-passe "mon-mot-de-passe"
+```
+
+Paramètres : `AUTH_ALTERNE_TTL_DEMANDE` (600 s), `AUTH_ALTERNE_DUREE_JETON` (120 s) et `AUTH_ALTERNE_QUOTA` (1 session par demande).
+
 ## Versions de référence
 
 | Composant | Version |

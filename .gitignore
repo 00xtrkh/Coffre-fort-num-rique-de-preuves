@@ -255,3 +255,8 @@ logs/
 node_modules/
 .vite/
 coverage/
+
+
+# Jeux de données biométriques : ne jamais les committer
+datasets/
+backend/datasets/

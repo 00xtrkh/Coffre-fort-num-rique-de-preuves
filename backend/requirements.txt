@@ -10,4 +10,11 @@ python-dotenv>=1.0,<2.0
 cryptography>=43.0,<47.0
 PyJWT>=2.8,<3.0
 pillow>=10.0,<12.0
-numpy>=1.26,<3.0
+
+# Biométrie
+numpy>=2.0,<3.0
+opencv-python-headless>=4.10,<6.0
+onnx>=1.13,<2.0
+onnxruntime>=1.20,<2.0
+scipy>=1.11,<2.0
+scikit-image>=0.22,<1.0

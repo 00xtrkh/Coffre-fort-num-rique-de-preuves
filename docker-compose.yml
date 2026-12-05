@@ -5,8 +5,13 @@ services:
       dockerfile: Dockerfile
     env_file:
       - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - ./frontend/public/demo:/app/demo:ro
     depends_on:
       db:
         condition: service_healthy
@@ -16,6 +21,16 @@ services:
       timeout: 4s
       retries: 5
       start_period: 5s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
 
   db:
     image: postgres:17.12-bookworm

@@ -12,6 +12,9 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
 
 COPY app/ ./app/
 COPY tests/ ./tests/
+COPY scripts/ ./scripts/
+
+RUN mkdir -p /app/storage && chown app:app /app/storage
 
 USER app:app
 

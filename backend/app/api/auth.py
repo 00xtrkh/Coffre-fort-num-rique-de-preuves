@@ -50,6 +50,14 @@ def _en_utc(valeur: datetime) -> datetime:
     return valeur.astimezone(UTC)
 
 
+def _decoder_base64url(valeur: str) -> bytes:
+    donnees = valeur.encode()
+    reste = len(donnees) % 4
+    if reste:
+        donnees += b"=" * (4 - reste)
+    return base64.urlsafe_b64decode(donnees)
+
+
 def _max_echecs() -> int:
     return int(os.getenv("AUTH_MAX_ECHECS", "5"))
 
@@ -145,8 +153,8 @@ async def verifier(
         _refuser(db, agent)
 
     try:
-        nonce_bytes = base64.urlsafe_b64decode(nonce.encode())
-        signature_bytes = base64.urlsafe_b64decode(signature.encode())
+        nonce_bytes = _decoder_base64url(nonce)
+        signature_bytes = _decoder_base64url(signature)
     except Exception:
         _refuser(db, agent)
 

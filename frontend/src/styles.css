@@ -1,0 +1,128 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  background: #0f1117;
+  color: #e5e7eb;
+}
+
+main {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin-bottom: 0.25rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+}
+
+.carte {
+  border: 1px solid #ffffff22;
+  border-radius: 10px;
+  padding: 1rem 1.25rem;
+  margin: 1rem 0;
+  background: #161a23;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+  margin: 0.6rem 0 0.3rem;
+}
+
+input[type="text"],
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.55rem;
+  border-radius: 6px;
+  border: 1px solid #ffffff2a;
+  background: #0f1117;
+  color: inherit;
+  font-family: ui-monospace, monospace;
+}
+
+input[type="file"] {
+  margin-top: 0.3rem;
+  color: inherit;
+}
+
+button {
+  padding: 0.55rem 0.95rem;
+  margin: 0.6rem 0.4rem 0 0;
+  border: none;
+  border-radius: 6px;
+  background: #2563eb;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.secondaire {
+  background: #4b5563;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.grille {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 1.25rem;
+}
+
+.ligne {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.apercu {
+  width: 240px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  background: #000;
+  display: block;
+}
+
+pre {
+  background: #0f1117;
+  border: 1px solid #ffffff22;
+  padding: 0.75rem;
+  border-radius: 6px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.hint {
+  color: #9ca3af;
+  font-size: 0.9rem;
+}
+
+.ok {
+  color: #22c55e;
+  font-weight: 700;
+}
+
+.ko {
+  color: #f87171;
+  font-weight: 700;
+}
+
+a {
+  color: #60a5fa;
+}

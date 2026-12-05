@@ -62,6 +62,34 @@ Depuis le dossier `backend`, lancez le test avec la commande suivante.
 ..\.venv\Scripts\python.exe -m pytest
 ```
 
+## Interface F2 (React + Vite)
+
+L’écran d’authentification F2 se trouve dans `frontend/`. Il permet d’obtenir un défi, de capturer un visage (caméra ou fichier) et une empreinte, de signer le nonce avec la clé Ed25519 de l’agent via WebCrypto, puis d’afficher le JWT. La signature WebCrypto Ed25519 exige `localhost` ou HTTPS.
+
+En développement, démarrez le backend sur le port 8000 puis le frontend.
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Ouvrez [http://localhost:5173](http://localhost:5173) : Vite redirige `/auth`, `/health` et `/preuves` vers `http://127.0.0.1:8000`.
+
+Avec Docker Compose, le service `frontend` est construit avec Vite puis servi par Nginx sur le port 5173, et proxifie les routes API vers le backend.
+
+```bash
+docker compose up --build --wait
+```
+
+Créez un agent de démonstration puis utilisez l’`agent_id` et la graine affichés avec les images `visage.png` / `empreinte.png` proposées par l’interface.
+
+```bash
+docker compose exec backend python -m scripts.creer_agent_demo
+```
+
+Ouvrez [http://localhost:5173](http://localhost:5173).
+
 ## Versions de référence
 
 | Composant | Version |
@@ -79,7 +107,7 @@ Les versions Docker et Compose du tableau sont celles de l’environnement de va
 
 ## Lancement avec Docker
 
-Démarrez Docker Desktop en mode conteneurs Linux. Depuis PowerShell, vérifiez que le moteur et le plugin Compose répondent. Les ports 8000 et 5432 doivent être libres sur la machine hôte.
+Démarrez Docker Desktop en mode conteneurs Linux. Depuis PowerShell, vérifiez que le moteur et le plugin Compose répondent. Les ports 5173, 8000 et 5432 doivent être libres sur la machine hôte.
 
 ```powershell
 docker version

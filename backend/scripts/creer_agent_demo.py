@@ -145,6 +145,7 @@ def creer_agent(
             acces.iv = iv_secret
             acces.actif = True
         db.commit()
+        db.refresh(agent)
 
         graine = cle.private_bytes(
             serialization.Encoding.Raw,

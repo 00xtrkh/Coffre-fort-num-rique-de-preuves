@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.main import app
 from app.securite.jetons import (
@@ -11,7 +12,7 @@ from app.securite.jetons import (
     PORTEE_CONSULTATION,
     creer_jeton,
 )
-from app.stockage.database import Preuve, SessionLocal
+from app.stockage.database import JournalAudit, Preuve, SessionLocal
 
 
 def _jeton(role: str, portee: str = PORTEE_COMPLETE) -> str:
@@ -48,6 +49,14 @@ def test_depot_chiffre_et_recu() -> None:
         fichier_chiffre = Path(preuve.chemin_fichier_chiffre)
         assert fichier_chiffre.exists()
         assert fichier_chiffre.read_bytes() != contenu
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.ressource_id == recu["id"]
+                )
+            ).scalars()
+        )
+        assert actions == ["DEPOT_PREUVE"]
 
 
 def test_depot_refuse_un_role_non_deposant() -> None:
@@ -90,6 +99,16 @@ def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
     assert consultation.content == contenu
 
     with SessionLocal() as db:
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.ressource_id == preuve_id
+                )
+            ).scalars()
+        )
+    assert actions == ["DEPOT_PREUVE", "CONSULTATION"]
+
+    with SessionLocal() as db:
         preuve = db.get(Preuve, preuve_id)
         assert preuve is not None
         chemin = Path(preuve.chemin_fichier_chiffre)
@@ -104,6 +123,16 @@ def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
 
     assert alerte.status_code == 409
     assert alerte.json()["detail"] == "ALERTE_INTEGRITE"
+
+    with SessionLocal() as db:
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.ressource_id == preuve_id
+                )
+            ).scalars()
+        )
+    assert actions == ["DEPOT_PREUVE", "CONSULTATION", "ALERTE_INTEGRITE"]
 
 
 def test_consultation_autorisee_en_session_restreinte() -> None:

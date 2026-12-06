@@ -106,8 +106,12 @@ class Preuve(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     nom_fichier: Mapped[str] = mapped_column(String(255))
-    depose_par: Mapped[str] = mapped_column(String(36))
-    detenteur_actuel: Mapped[str] = mapped_column(String(36))
+    depose_par: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    detenteur_actuel: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
     hash_sha256: Mapped[str] = mapped_column(String(64))
     chemin_fichier_chiffre: Mapped[str] = mapped_column(String(500), unique=True)
     cle_enveloppee: Mapped[bytes] = mapped_column(LargeBinary)
@@ -115,6 +119,31 @@ class Preuve(Base):
     iv_cle: Mapped[bytes] = mapped_column(LargeBinary)
     statut: Mapped[str] = mapped_column(String(20), default="INTEGRE")
     date_depot: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class DemandeValidation(Base):
+    """Schéma du F5; les routes de transfert/export restent à Ayoub."""
+
+    __tablename__ = "demande_validation"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    preuve_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("preuve.id"), index=True
+    )
+    demandeur_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    validateur_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    destinataire_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    type_demande: Mapped[str] = mapped_column(String(15))
+    statut: Mapped[str] = mapped_column(String(15), default="EN_ATTENTE")
+    date_demande: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
 
@@ -210,6 +239,16 @@ def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
+    with SessionLocal() as db:
+        for role_id, nom in (
+            (1, "DEPOSANT"),
+            (2, "ENQUETEUR"),
+            (3, "ADMINISTRATEUR"),
+            (4, "AUDITEUR"),
+        ):
+            if db.get(Role, role_id) is None:
+                db.add(Role(id=role_id, nom=nom))
+        db.commit()
 
 
 def get_db() -> Generator[Session, None, None]:

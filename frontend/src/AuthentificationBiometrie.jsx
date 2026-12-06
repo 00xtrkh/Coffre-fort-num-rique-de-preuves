@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 
 import { decoderChargeJwt, signerCaptures } from "./crypto.js";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CopyButton,
+  Field,
+  Icon,
+  IconLink,
+} from "./Ui.jsx";
 
-const MESSAGE_GENERIQUE =
-  "Le visage est comparé par InsightFace/ArcFace et l'empreinte par OpenCV (Gabor + ORB). Pour un résultat déterministe, réutilisez les mêmes fichiers qu'à l'enrôlement.";
-
-export default function AuthentificationBiometrie({ onJeton }) {
+export default function AuthentificationBiometrie({ onSession }) {
   const [agentId, setAgentId] = useState("");
   const [graine, setGraine] = useState("");
   const [nonce, setNonce] = useState("");
   const [defiEtat, setDefiEtat] = useState("");
   const [visage, setVisage] = useState(null);
+  const [apercuVisage, setApercuVisage] = useState("");
   const [empreinte, setEmpreinte] = useState(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [occupe, setOccupe] = useState(false);
@@ -20,12 +28,22 @@ export default function AuthentificationBiometrie({ onJeton }) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const fluxRef = useRef(null);
+  const apercuRef = useRef("");
 
   useEffect(() => {
     return () => {
       fluxRef.current?.getTracks().forEach((piste) => piste.stop());
+      if (apercuRef.current) URL.revokeObjectURL(apercuRef.current);
     };
   }, []);
+
+  function majVisage(fichier) {
+    setVisage(fichier);
+    if (apercuRef.current) URL.revokeObjectURL(apercuRef.current);
+    const url = URL.createObjectURL(fichier);
+    apercuRef.current = url;
+    setApercuVisage(url);
+  }
 
   async function obtenirDefi() {
     setErreur("");
@@ -42,7 +60,7 @@ export default function AuthentificationBiometrie({ onJeton }) {
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Défi refusé.");
       setNonce(corps.nonce);
-      setDefiEtat("Nonce reçu, valable 60 secondes.");
+      setDefiEtat("Défi reçu · 60 s");
     } catch (error) {
       setDefiEtat("");
       setNonce("");
@@ -74,7 +92,7 @@ export default function AuthentificationBiometrie({ onJeton }) {
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
       if (blob) {
-        setVisage(new File([blob], "visage.png", { type: "image/png" }));
+        majVisage(new File([blob], "visage.png", { type: "image/png" }));
       }
     }, "image/png");
   }
@@ -112,13 +130,15 @@ export default function AuthentificationBiometrie({ onJeton }) {
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Authentification refusée.");
 
-      setResultat({
+      const session = {
         role: corps.role,
         pseudonyme: corps.pseudonyme,
         jeton: corps.jeton,
+        expireDans: corps.expire_dans,
         charge: decoderChargeJwt(corps.jeton),
-      });
-      onJeton?.(corps.jeton);
+      };
+      setResultat(session);
+      onSession?.(session);
       setNonce("");
       setDefiEtat("");
     } catch (error) {
@@ -129,136 +149,155 @@ export default function AuthentificationBiometrie({ onJeton }) {
   }
 
   return (
-    <main>
-      <header>
-        <h1>Authentification biométrique (F2)</h1>
-        <p className="hint">
-          Défi-réponse : le serveur émet un nonce à usage unique, le navigateur
-          signe <code>nonce | SHA-256(visage) | SHA-256(empreinte)</code> avec la
-          clé Ed25519 de l'agent. Les scores sont fusionnés puis un JWT court est
-          émis.
-        </p>
-      </header>
+    <>
+      <div className="page-head">
+        <h1 className="page-title">Authentification</h1>
+        <Badge tone="info">F2</Badge>
+      </div>
 
-      <section className="carte">
-        <h2>Agent</h2>
-        <label htmlFor="agentId">Identifiant de l'agent (UUID)</label>
-        <input
-          id="agentId"
-          value={agentId}
-          onChange={(event) => setAgentId(event.target.value)}
-          placeholder="ex. 6f1c…"
-          autoComplete="off"
-        />
+      <div className="stack narrow">
+        <Card title="Agent" icon="user">
+            <Field label="Identifiant (UUID)" htmlFor="agentId">
+              <input
+                id="agentId"
+                value={agentId}
+                onChange={(event) => setAgentId(event.target.value)}
+                placeholder="6f1c2a…"
+                autoComplete="off"
+              />
+            </Field>
 
-        <label htmlFor="graine">Graine privée Ed25519 (base64 URL-safe)</label>
-        <textarea
-          id="graine"
-          rows={2}
-          value={graine}
-          onChange={(event) => setGraine(event.target.value)}
-          placeholder="imprimée par scripts/creer_agent_demo.py"
-        />
+            <Field label="Graine Ed25519" htmlFor="graine">
+              <textarea
+                id="graine"
+                rows={2}
+                value={graine}
+                onChange={(event) => setGraine(event.target.value)}
+                placeholder="base64 URL-safe"
+              />
+            </Field>
 
-        <button type="button" onClick={obtenirDefi} disabled={occupe}>
-          1. Obtenir un défi
-        </button>
-        <span className="hint"> {defiEtat}</span>
-      </section>
-
-      <section className="carte">
-        <h2>Captures</h2>
-        <div className="grille">
-          <div>
-            <label>Visage (caméra)</label>
-            <video ref={videoRef} className="apercu" autoPlay playsInline muted />
-            <canvas ref={canvasRef} width={256} height={256} hidden />
-            <div className="ligne">
-              <button type="button" className="secondaire" onClick={activerCamera}>
-                Activer la caméra
-              </button>
-              <button type="button" onClick={capturerVisage} disabled={!cameraActive}>
-                Capturer
-              </button>
+            <div className="row-between">
+              <Button
+                variant="secondary"
+                icon="refresh"
+                onClick={obtenirDefi}
+                disabled={occupe}
+              >
+                Défi
+              </Button>
+              {defiEtat && (
+                <Badge tone={nonce ? "success" : "neutral"}>{defiEtat}</Badge>
+              )}
             </div>
-            <label htmlFor="visageFichier">ou fichier visage</label>
-            <input
-              id="visageFichier"
-              type="file"
-              accept="image/*"
-              onChange={(event) => setVisage(event.target.files?.[0] || null)}
-            />
-            <p className="hint">
-              {visage ? `Visage prêt : ${visage.name}` : "Aucune capture"}
-            </p>
-          </div>
+          </Card>
 
-          <div>
-            <label htmlFor="empreinteFichier">Empreinte (image)</label>
-            <input
-              id="empreinteFichier"
-              type="file"
-              accept="image/*"
-              onChange={(event) => setEmpreinte(event.target.files?.[0] || null)}
-            />
-            <p className="hint">
-              {empreinte
-                ? `Empreinte prête : ${empreinte.name}`
-                : "Aucun fichier"}
-            </p>
-          </div>
-        </div>
+          <Card title="Captures" icon="scan">
+            <div className="capture-grid">
+              <div className={`capture-tile ${visage ? "fourni" : ""}`}>
+                <label>Visage</label>
+                <div className="capture-preview">
+                  <video ref={videoRef} autoPlay playsInline muted hidden={!cameraActive} />
+                  {!cameraActive && apercuVisage && (
+                    <img src={apercuVisage} alt="Visage" />
+                  )}
+                  {!cameraActive && !apercuVisage && (
+                    <div className="placeholder">
+                      <Icon name="scan" size={26} />
+                    </div>
+                  )}
+                </div>
+                <canvas ref={canvasRef} width={256} height={256} hidden />
+                <div className="row">
+                  <Button variant="secondary" size="sm" onClick={activerCamera}>
+                    Caméra
+                  </Button>
+                  <Button size="sm" onClick={capturerVisage} disabled={!cameraActive}>
+                    Capturer
+                  </Button>
+                </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    const fichier = event.target.files?.[0];
+                    if (fichier) majVisage(fichier);
+                  }}
+                />
+              </div>
 
-        <button type="button" onClick={authentifier} disabled={occupe || !nonce}>
-          2. S'authentifier
-        </button>
-      </section>
+              <div className={`capture-tile ${empreinte ? "fourni" : ""}`}>
+                <label>Empreinte</label>
+                <div className="capture-preview">
+                  <div className="placeholder">
+                    <Icon name="fingerprint" size={30} />
+                  </div>
+                </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) =>
+                    setEmpreinte(event.target.files?.[0] || null)
+                  }
+                />
+              </div>
+            </div>
 
-      <section className="carte">
-        <h2>Résultat</h2>
-        {erreur && <p className="ko">Erreur : {erreur}</p>}
-        {!erreur && !resultat && <p className="hint">En attente…</p>}
-        {resultat && (
-          <div>
-            <p className="ok">Authentification réussie.</p>
-            <p>
-              Rôle : <strong>{resultat.role}</strong> — Pseudonyme :{" "}
-              <strong>{resultat.pseudonyme}</strong>
-            </p>
-            <label>JWT</label>
-            <pre>{resultat.jeton}</pre>
-            <label>Charge utile</label>
-            <pre>{JSON.stringify(resultat.charge, null, 2)}</pre>
-          </div>
-        )}
-      </section>
+            {erreur && <Alert tone="danger">{erreur}</Alert>}
 
-      <section className="carte">
-        <h2>Démonstration rapide</h2>
-        <ol className="hint">
-          <li>
-            Dans le conteneur :{" "}
-            <code>docker compose exec backend python -m scripts.creer_agent_demo</code>
-          </li>
-          <li>Copier l'agent_id, la graine et les identifiants alternatifs imprimés.</li>
-          <li>
-            Télécharger et réutiliser les images démo :{" "}
-            <a href="/demo/visage.png" download>
-              visage.png
-            </a>{" "}
-            ·{" "}
-            <a href="/demo/empreinte.png" download>
-              empreinte.png
-            </a>
-          </li>
-          <li>Obtenir un défi, choisir ces deux fichiers, puis s'authentifier.</li>
-        </ol>
-        <p className="hint">
-          Images réelles : LFW (visage) et SOCOFing (empreinte), voir
-          frontend/DATASETS.md.
-        </p>
-        <p className="hint">{MESSAGE_GENERIQUE}</p>
-      </section>
-    </main>
+            <Button icon="shield" onClick={authentifier} disabled={occupe || !nonce}>
+              Vérifier
+            </Button>
+
+            <div className="row">
+              <span className="muted">Démo :</span>
+              <IconLink href="/demo/visage.png" download>
+                visage
+              </IconLink>
+              <IconLink href="/demo/empreinte.png" download>
+                empreinte
+              </IconLink>
+            </div>
+          </Card>
+
+          <Card
+            title="Session"
+            icon="lock"
+            actions={
+              resultat ? (
+                <Badge tone="success">Active</Badge>
+              ) : (
+                <Badge tone="neutral">Aucune</Badge>
+              )
+            }
+          >
+            {resultat ? (
+              <div className="result">
+                <dl className="kv">
+                  <dt>Rôle</dt>
+                  <dd>{resultat.role}</dd>
+                  <dt>Agent</dt>
+                  <dd>{resultat.pseudonyme}</dd>
+                  <dt>Validité</dt>
+                  <dd>{resultat.expireDans} s</dd>
+                </dl>
+                <div className="row-between">
+                  <span className="muted">JWT</span>
+                  <CopyButton value={resultat.jeton} />
+                </div>
+                <pre className="jwt">{resultat.jeton}</pre>
+                <details className="details">
+                  <summary>Charge utile</summary>
+                  <pre className="claims">
+                    {JSON.stringify(resultat.charge, null, 2)}
+                  </pre>
+                </details>
+              </div>
+            ) : (
+              <p className="muted">Aucune session active.</p>
+            )}
+          </Card>
+      </div>
+    </>
   );
 }

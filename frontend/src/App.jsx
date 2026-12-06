@@ -1,36 +1,97 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
+import { Icon } from "./Ui.jsx";
+
+const PAGES = [
+  { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
+  { id: "degrade", titre: "Mode dégradé", icone: "key" },
+];
 
 export default function App() {
   const [onglet, setOnglet] = useState("biometrie");
-  const [jetonAgent, setJetonAgent] = useState("");
+  const [session, setSession] = useState(null);
+  const [sante, setSante] = useState("checking");
+
+  useEffect(() => {
+    let actif = true;
+    fetch("/health")
+      .then((reponse) => (reponse.ok ? "ok" : "ko"))
+      .catch(() => "ko")
+      .then((etat) => {
+        if (actif) setSante(etat);
+      });
+    return () => {
+      actif = false;
+    };
+  }, []);
 
   return (
-    <>
-      <nav className="onglets" aria-label="Modes d'authentification">
-        <button
-          type="button"
-          className={onglet === "biometrie" ? "actif" : ""}
-          onClick={() => setOnglet("biometrie")}
-        >
-          Biométrie (F2)
-        </button>
-        <button
-          type="button"
-          className={onglet === "degrade" ? "actif" : ""}
-          onClick={() => setOnglet("degrade")}
-        >
-          Mode dégradé (F8)
-        </button>
-      </nav>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">
+            <Icon name="shield" size={22} />
+          </span>
+          <div>
+            <div className="brand-title">Coffre-fort</div>
+          </div>
+        </div>
 
-      {onglet === "biometrie" ? (
-        <AuthentificationBiometrie onJeton={setJetonAgent} />
-      ) : (
-        <ModeDegrade jetonAgent={jetonAgent} />
-      )}
-    </>
+        <nav className="nav" aria-label="Navigation principale">
+          {PAGES.map((page) => (
+            <button
+              key={page.id}
+              type="button"
+              className={`nav-item ${onglet === page.id ? "actif" : ""}`}
+              onClick={() => setOnglet(page.id)}
+            >
+              <span className="nav-icon">
+                <Icon name={page.icone} size={17} />
+              </span>
+              <span>{page.titre}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <span className="env-badge">
+            <Icon name="lock" size={12} /> Démo
+          </span>
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <header className="topbar">
+          <div className="topbar-title">Coffre-fort numérique</div>
+          <div className="topbar-right">
+            <span className={`health ${sante}`}>
+              <span className="dot" />
+              {sante === "ok" ? "API OK" : sante === "ko" ? "Hors ligne" : "…"}
+            </span>
+            {session && (
+              <span className="user-chip" title={session.charge?.sub}>
+                <span className="user-avatar">
+                  <Icon name="user" size={15} />
+                </span>
+                <span className="user-meta">
+                  <strong>{session.pseudonyme || "Agent"}</strong>
+                  <span>{session.role || "Session"}</span>
+                </span>
+              </span>
+            )}
+          </div>
+        </header>
+
+        <div className="content">
+          {onglet === "biometrie" ? (
+            <AuthentificationBiometrie onSession={setSession} />
+          ) : (
+            <ModeDegrade session={session} />
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
 import OperationsPreuves from "./OperationsPreuves.jsx";
+import AuditVerification from "./AuditVerification.jsx";
 import { Icon } from "./Ui.jsx";
 
 const PAGES = [
@@ -15,6 +16,14 @@ export default function App() {
   const [onglet, setOnglet] = useState("biometrie");
   const [session, setSession] = useState(null);
   const [sante, setSante] = useState("checking");
+  const auditeur = Boolean(
+    session?.jeton &&
+      session?.charge?.portee === "COMPLETE" &&
+      ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role),
+  );
+  const pages = auditeur
+    ? [...PAGES, { id: "audit", titre: "Vérification audit", icone: "activity" }]
+    : PAGES;
 
   useEffect(() => {
     let actif = true;
@@ -42,7 +51,7 @@ export default function App() {
         </div>
 
         <nav className="nav" aria-label="Navigation principale">
-          {PAGES.map((page) => (
+          {pages.map((page) => (
             <button
               key={page.id}
               type="button"
@@ -91,6 +100,8 @@ export default function App() {
             <AuthentificationBiometrie onSession={setSession} />
           ) : onglet === "degrade" ? (
             <ModeDegrade session={session} />
+          ) : onglet === "audit" && auditeur ? (
+            <AuditVerification session={session} />
           ) : (
             <OperationsPreuves session={session} />
           )}

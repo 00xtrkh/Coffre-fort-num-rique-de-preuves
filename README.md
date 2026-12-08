@@ -27,6 +27,7 @@ Les quatre modules métier sont réservés aux responsabilités suivantes.
 - `decision/` accueille la normalisation et la fusion des scores, la décision d’accès et l’orchestration des opérations.
 
 Le [contrat de journalisation](docs/journalisation.md) explique comment utiliser `ecrire_journal()` depuis les modules métier.
+La conception et l'exploitation de F6 sont détaillées dans [`docs/audit_f6.md`](docs/audit_f6.md).
 
 ## Prérequis
 
@@ -155,6 +156,8 @@ notepad .env
 
 Renseignez `POSTGRES_DB`, `POSTGRES_USER` et un mot de passe local distinct de la valeur d’exemple dans `POSTGRES_PASSWORD`. Compose lit le fichier `.env`, que Git ignore, et transmet ces trois valeurs au service `db`. L’image PostgreSQL s’en sert pour initialiser la base et le compte quand le volume est vide. Modifier `.env` par la suite ne change pas les identifiants d’une base déjà initialisée.
 
+F6 exige deux graines Ed25519 différentes : `JOURNAL_SIGNING_KEY` pour signer les entrées et `JOURNAL_ANCHOR_SIGNING_KEY` pour signer les ancrages. Générez chacune séparément (`py -3.14 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`) et placez-les dans `.env`. Ne réutilisez pas la même graine. Le backend et le worker refusent de démarrer si ces clés ou leurs identifiants sont invalides. Pour une base créée avant F6, suivez d'abord l'aperçu et la migration non destructive de [docs/journalisation.md](docs/journalisation.md).
+
 Validez la configuration, construisez l’image du backend et démarrez les services en attendant que les deux contrôles de santé réussissent.
 
 ```powershell
@@ -173,7 +176,9 @@ docker compose exec backend python -m pytest -p no:cacheprovider
 - Documentation Swagger [http://localhost:8000/docs](http://localhost:8000/docs)
 - Vérification de FastAPI [http://localhost:8000/health](http://localhost:8000/health)
 
-`GET /health` vérifie uniquement que FastAPI répond. Compose attend que PostgreSQL accepte les connexions TCP avant de démarrer le backend. L’accès applicatif aux données sera intégré à une étape ultérieure.
+Le worker `audit-anchor-worker` écrit périodiquement sur le volume distinct `audit_anchors`. Consultez son état avec `docker compose ps audit-anchor-worker`; déclenchez un point manuel avec `docker compose exec backend python -m scripts.ancrer_journal`.
+
+`GET /health` vérifie uniquement que FastAPI répond. Compose attend que PostgreSQL accepte les connexions TCP avant de démarrer le backend; les opérations F2 à F6 utilisent ce PostgreSQL.
 
 ### Connexion à PostgreSQL
 
@@ -186,7 +191,7 @@ docker compose exec backend python -m pytest -p no:cacheprovider
 | Utilisateur | Valeur de `POSTGRES_USER` dans `.env` |
 | Mot de passe | Valeur locale de `POSTGRES_PASSWORD` dans `.env` |
 
-Le volume nommé `postgres_data` est monté sur `/var/lib/postgresql/data` dans le conteneur PostgreSQL.
+Le volume nommé `postgres_data` est monté sur `/var/lib/postgresql/data` dans le conteneur PostgreSQL. Les ancrages F6 sont conservés séparément dans `audit_anchors`; les deux volumes restent toutefois sur le même hôte Docker et ne constituent pas un stockage WORM distant.
 
 ### Arrêt des services
 

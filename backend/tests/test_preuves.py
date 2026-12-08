@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+from sqlalchemy import select
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,15 +12,38 @@ from app.securite.jetons import (
     PORTEE_CONSULTATION,
     creer_jeton,
 )
-from app.stockage.database import Preuve, SessionLocal
+from app.stockage.database import Agent, JournalAudit, Preuve, Role, SessionLocal, init_db
 
 
 def _jeton(role: str, portee: str = PORTEE_COMPLETE) -> str:
     agent = SimpleNamespace(
         id=str(uuid4()),
-        pseudonyme=f"agent-{role.lower()}",
+        pseudonyme=f"agent-{role.lower()}-{uuid4()}",
         role=SimpleNamespace(nom=role),
     )
+    init_db()
+    identifiants_role = {
+        "DEPOSANT": 1,
+        "ENQUETEUR": 2,
+        "ADMINISTRATEUR": 3,
+        "AUDITEUR": 4,
+    }
+    with SessionLocal() as db:
+        role_db = db.get(Role, identifiants_role[role])
+        if role_db is None:
+            role_db = Role(id=identifiants_role[role], nom=role)
+            db.add(role_db)
+            db.flush()
+        db.add(
+            Agent(
+                id=agent.id,
+                pseudonyme=agent.pseudonyme,
+                role_id=role_db.id,
+                statut="ACTIF",
+                cle_publique=b"test-public-key",
+            )
+        )
+        db.commit()
     return creer_jeton(agent, portee=portee)
 
 
@@ -48,6 +72,14 @@ def test_depot_chiffre_et_recu() -> None:
         fichier_chiffre = Path(preuve.chemin_fichier_chiffre)
         assert fichier_chiffre.exists()
         assert fichier_chiffre.read_bytes() != contenu
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.ressource_id == recu["id"]
+                )
+            ).scalars()
+        )
+        assert actions == ["DEPOT_PREUVE"]
 
 
 def test_depot_refuse_un_role_non_deposant() -> None:
@@ -73,6 +105,116 @@ def test_depot_interdit_en_session_restreinte() -> None:
     assert response.json()["detail"] == "Portée insuffisante"
 
 
+def test_depot_est_annule_si_le_journal_est_indisponible(monkeypatch) -> None:
+    from app.api import preuves as api_preuves
+
+    preuve_creee = None
+    depot_original = api_preuves.deposer_preuve
+
+    async def capturer_preuve(*args, **kwargs):
+        nonlocal preuve_creee
+        preuve_creee = await depot_original(*args, **kwargs)
+        return preuve_creee
+
+    def journal_indisponible(*args, **kwargs):
+        raise RuntimeError("journal indisponible")
+
+    monkeypatch.setattr(api_preuves, "deposer_preuve", capturer_preuve)
+    monkeypatch.setattr(api_preuves, "journaliser", journal_indisponible)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.txt", b"preuve", "text/plain")},
+        )
+
+    assert response.status_code == 503
+    assert preuve_creee is not None
+    assert not Path(preuve_creee.chemin_fichier_chiffre).exists()
+    with SessionLocal() as db:
+        assert db.get(Preuve, preuve_creee.id) is None
+
+
+def test_consultation_ne_renvoie_pas_le_contenu_si_audit_indisponible(
+    monkeypatch,
+) -> None:
+    from app.api import preuves as api_preuves
+
+    contenu = b"preuve avec audit obligatoire"
+    with TestClient(app) as client:
+        depot = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+        )
+    preuve_id = depot.json()["id"]
+
+    def journal_indisponible(*args, **kwargs):
+        raise RuntimeError("journal indisponible")
+
+    monkeypatch.setattr(api_preuves, "journaliser", journal_indisponible)
+    with TestClient(app) as client:
+        response = client.get(
+            f"/preuves/{preuve_id}", headers=_entetes("ENQUETEUR")
+        )
+
+    assert response.status_code == 503
+    assert response.content != contenu
+    with SessionLocal() as db:
+        assert not list(
+            db.execute(
+                select(JournalAudit).where(
+                    JournalAudit.ressource_id == preuve_id,
+                    JournalAudit.action == "CONSULTATION",
+                )
+            ).scalars()
+        )
+
+
+def test_statut_suspect_est_annule_si_alerte_non_journalisee(monkeypatch) -> None:
+    from app.api import preuves as api_preuves
+
+    contenu = b"preuve dont le fichier sera altere"
+    with TestClient(app) as client:
+        depot = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+        )
+    preuve_id = depot.json()["id"]
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        chemin = Path(preuve.chemin_fichier_chiffre)
+        fichier = bytearray(chemin.read_bytes())
+        fichier[-1] ^= 1
+        chemin.write_bytes(fichier)
+
+    def journal_indisponible(*args, **kwargs):
+        raise RuntimeError("journal indisponible")
+
+    monkeypatch.setattr(api_preuves, "journaliser", journal_indisponible)
+    with TestClient(app) as client:
+        response = client.get(
+            f"/preuves/{preuve_id}", headers=_entetes("ENQUETEUR")
+        )
+
+    assert response.status_code == 503
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        assert preuve.statut == "INTEGRE"
+        assert not list(
+            db.execute(
+                select(JournalAudit).where(
+                    JournalAudit.ressource_id == preuve_id,
+                    JournalAudit.action == "ALERTE_INTEGRITE",
+                )
+            ).scalars()
+        )
+
+
 def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
     contenu = b"preuve a consulter"
     with TestClient(app) as client:
@@ -88,6 +230,15 @@ def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
 
     assert consultation.status_code == 200
     assert consultation.content == contenu
+    with SessionLocal() as db:
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.ressource_id == preuve_id
+                )
+            ).scalars()
+        )
+    assert actions == ["DEPOT_PREUVE", "CONSULTATION"]
 
     with SessionLocal() as db:
         preuve = db.get(Preuve, preuve_id)
@@ -104,6 +255,14 @@ def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
 
     assert alerte.status_code == 409
     assert alerte.json()["detail"] == "ALERTE_INTEGRITE"
+    with SessionLocal() as db:
+        alerte_journal = db.execute(
+            select(JournalAudit).where(
+                JournalAudit.ressource_id == preuve_id,
+                JournalAudit.action == "ALERTE_INTEGRITE",
+            )
+        ).scalar_one()
+        assert alerte_journal.signature
 
 
 def test_consultation_autorisee_en_session_restreinte() -> None:

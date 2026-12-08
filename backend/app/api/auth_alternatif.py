@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..securite.chiffrement import ErreurChiffrement, dechiffrer_secret
@@ -92,12 +93,92 @@ def _decoder_base64url(valeur: str) -> bytes:
 def _refuser(
     db: Session, agent: Agent | None, ressource_id: str | None = None
 ) -> None:
-    if agent is not None:
-        enregistrer_echec(db, agent)
-    journaliser(db, agent, "ACCES_ALTERNATIF_REFUS", ressource_id)
+    try:
+        if agent is not None:
+            enregistrer_echec(db, agent, commit=False)
+        journaliser(
+            db, agent, "ACCES_ALTERNATIF_REFUS", ressource_id, commit=False
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
     )
+
+
+def _journaliser_et_valider(
+    db: Session, agent: Agent, action: str, ressource_id: str
+) -> None:
+    """Committe ensemble l'état métier en attente et sa ligne d'audit."""
+    try:
+        journaliser(db, agent, action, ressource_id, commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
+
+
+def _marquer_expiree(db: Session, demande_id: str, maintenant: datetime) -> bool:
+    resultat = db.execute(
+        update(DemandeAccesAlterne)
+        .where(
+            DemandeAccesAlterne.id == demande_id,
+            DemandeAccesAlterne.statut == "EN_ATTENTE",
+            DemandeAccesAlterne.expire_a <= maintenant,
+        )
+        .values(statut="EXPIREE", date_decision=maintenant)
+        .execution_options(synchronize_session=False)
+    )
+    return resultat.rowcount == 1
+
+
+def _consommer_quota(db: Session, demande_id: str, maintenant: datetime) -> bool:
+    """Décrémente le quota par mise à jour conditionnelle atomique en base."""
+    resultat = db.execute(
+        update(DemandeAccesAlterne)
+        .where(
+            DemandeAccesAlterne.id == demande_id,
+            DemandeAccesAlterne.statut == "APPROUVEE",
+            DemandeAccesAlterne.expire_a > maintenant,
+            DemandeAccesAlterne.utilisations
+            < DemandeAccesAlterne.quota_utilisations,
+        )
+        .values(
+            utilisations=DemandeAccesAlterne.utilisations + 1
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return resultat.rowcount == 1
+
+
+def _enregistrer_decision(
+    db: Session,
+    demande_id: str,
+    validateur_id: str,
+    statut: str,
+    maintenant: datetime,
+) -> bool:
+    resultat = db.execute(
+        update(DemandeAccesAlterne)
+        .where(
+            DemandeAccesAlterne.id == demande_id,
+            DemandeAccesAlterne.statut == "EN_ATTENTE",
+            DemandeAccesAlterne.expire_a > maintenant,
+        )
+        .values(
+            validateur_id=validateur_id,
+            date_decision=maintenant,
+            statut=statut,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    return resultat.rowcount == 1
 
 
 @router.post(
@@ -125,9 +206,7 @@ def demander(
         quota_utilisations=_quota(),
     )
     db.add(demande)
-    db.commit()
-    db.refresh(demande)
-    journaliser(db, agent, "ACCES_ALTERNATIF_DEMANDE", demande.id)
+    _journaliser_et_valider(db, agent, "ACCES_ALTERNATIF_DEMANDE", demande.id)
     return ReponseDemande(
         demande_id=demande.id, statut=demande.statut, expire_a=demande.expire_a
     )
@@ -165,21 +244,58 @@ def valider(
             status_code=status.HTTP_409_CONFLICT,
             detail="Demande déjà traitée",
         )
-    if en_utc(demande.expire_a) <= datetime.now(UTC):
-        demande.statut = "EXPIREE"
-        db.commit()
-        journaliser(db, validateur, "ACCES_ALTERNATIF_REFUS", demande.id)
+    maintenant = datetime.now(UTC)
+    if en_utc(demande.expire_a) <= maintenant:
+        if _marquer_expiree(db, demande.id, maintenant):
+            _journaliser_et_valider(
+                db, validateur, "ACCES_ALTERNATIF_REFUS", demande.id
+            )
+        else:
+            db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Demande expirée"
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Demande expirée ou déjà traitée",
+        )
+
+    nouveau_statut = (
+        "APPROUVEE" if decision.decision == "APPROUVER" else "REFUSEE"
+    )
+    if not _enregistrer_decision(
+        db, demande.id, validateur.id, nouveau_statut, maintenant
+    ):
+        db.rollback()
+        # Si l'échéance a été franchie après la lecture initiale, marque et
+        # audite l'expiration sans écraser une décision concurrente.
+        actualisee = db.execute(
+            select(DemandeAccesAlterne)
+            .where(DemandeAccesAlterne.id == demande.id)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        maintenant = datetime.now(UTC)
+        if (
+            actualisee is not None
+            and actualisee.statut == "EN_ATTENTE"
+            and en_utc(actualisee.expire_a) <= maintenant
+            and _marquer_expiree(db, demande.id, maintenant)
+        ):
+            _journaliser_et_valider(
+                db, validateur, "ACCES_ALTERNATIF_REFUS", demande.id
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Demande expirée"
+            )
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Demande déjà traitée ou expirée",
         )
 
     demande.validateur_id = validateur.id
-    demande.date_decision = datetime.now(UTC)
-    demande.statut = (
-        "APPROUVEE" if decision.decision == "APPROUVER" else "REFUSEE"
+    demande.date_decision = maintenant
+    demande.statut = nouveau_statut
+    _journaliser_et_valider(
+        db, validateur, "ACCES_ALTERNATIF_VALIDATION", demande.id
     )
-    db.commit()
-    journaliser(db, validateur, "ACCES_ALTERNATIF_VALIDATION", demande.id)
     return ReponseDecision(demande_id=demande.id, statut=demande.statut)
 
 
@@ -236,9 +352,11 @@ def verifier_session(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
         )
 
-    reinitialiser_echecs(db, agent)
-    demande.utilisations += 1
-    db.commit()
+    # consommer_defi() committe d'abord le nonce par conception, afin de
+    # préserver l'anti-rejeu même si l'audit ou le commit du quota échoue.
+    reinitialiser_echecs(db, agent, commit=False)
+    if not _consommer_quota(db, demande.id, datetime.now(UTC)):
+        _refuser(db, agent, demande.id)
 
     duree = _duree_jeton()
     jeton = creer_jeton(
@@ -250,7 +368,7 @@ def verifier_session(
             "acces_alternatif": True,
         },
     )
-    journaliser(db, agent, "ACCES_ALTERNATIF_OK", demande.id)
+    _journaliser_et_valider(db, agent, "ACCES_ALTERNATIF_OK", demande.id)
     return ReponseSession(
         jeton=jeton,
         expire_dans=duree,

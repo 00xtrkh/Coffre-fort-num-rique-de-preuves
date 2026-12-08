@@ -22,5 +22,7 @@ def journaliser(
         agent_id,
         action,
         ressource_id,
-        repository=DepotJournalSQL(db, commit=commit),
+        repository=DepotJournalSQL(db, commit=False),
     )
+    if commit:
+        db.commit()

@@ -31,7 +31,11 @@ from sqlalchemy.orm import (
     relationship,
     sessionmaker,
 )
+from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 class Base(DeclarativeBase):
@@ -141,6 +145,8 @@ class JournalAudit(Base):
     hash_precedent: Mapped[str] = mapped_column(String(64))
     hash_entree: Mapped[str] = mapped_column(String(64))
     signature: Mapped[bytes] = mapped_column(LargeBinary)
+    format_version: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    signature_key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class AccesAlternatif(Base):
@@ -242,6 +248,9 @@ def _database_url() -> str:
 
 _url = _database_url()
 _engine_options: dict[str, object] = {"pool_pre_ping": True}
+if _url.startswith("postgresql"):
+    # Le verrou consultatif protège la lecture de tête sous READ COMMITTED.
+    _engine_options["isolation_level"] = "READ COMMITTED"
 if _url.startswith("sqlite"):
     # TestClient exécute les routes dans un thread différent du test.
     _engine_options["connect_args"] = {"check_same_thread": False}
@@ -252,20 +261,145 @@ engine = create_engine(_url, **_engine_options)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
+def _installer_protections_journal(connecteur: Engine | None = None) -> None:
+    """Interdit les UPDATE/DELETE ordinaires, en laissant la migration classer
+    une seule fois les métadonnées ajoutées aux anciennes lignes.
+    """
+    cible = connecteur or engine
+    if cible.dialect.name == "sqlite":
+        with cible.begin() as connexion:
+            connexion.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS journal_audit_refuser_delete
+                BEFORE DELETE ON journal_audit
+                BEGIN
+                    SELECT RAISE(ABORT, 'journal_audit is append-only');
+                END
+                """
+            )
+            connexion.exec_driver_sql(
+                """
+                CREATE TRIGGER IF NOT EXISTS journal_audit_refuser_update
+                BEFORE UPDATE ON journal_audit
+                WHEN NOT (
+                    OLD.id IS NEW.id
+                    AND OLD.agent_id IS NEW.agent_id
+                    AND OLD.action IS NEW.action
+                    AND OLD.ressource_id IS NEW.ressource_id
+                    AND OLD.horodatage IS NEW.horodatage
+                    AND OLD.hash_precedent IS NEW.hash_precedent
+                    AND OLD.hash_entree IS NEW.hash_entree
+                    AND OLD.signature IS NEW.signature
+                    AND (
+                        OLD.format_version IS NEW.format_version
+                        OR (OLD.format_version IS NULL AND NEW.format_version IN (0, 1))
+                    )
+                    AND (
+                        OLD.signature_key_id IS NEW.signature_key_id
+                        OR (OLD.signature_key_id IS NULL AND NEW.signature_key_id IS NOT NULL)
+                    )
+                )
+                BEGIN
+                    SELECT RAISE(ABORT, 'journal_audit is append-only');
+                END
+                """
+            )
+    elif cible.dialect.name == "postgresql":
+        with cible.begin() as connexion:
+            connexion.exec_driver_sql(
+                """
+                CREATE OR REPLACE FUNCTION journal_audit_append_only_guard()
+                RETURNS trigger AS $$
+                BEGIN
+                    IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+                        RAISE EXCEPTION 'journal_audit is append-only';
+                    END IF;
+                    IF OLD.id IS DISTINCT FROM NEW.id
+                       OR OLD.agent_id IS DISTINCT FROM NEW.agent_id
+                       OR OLD.action IS DISTINCT FROM NEW.action
+                       OR OLD.ressource_id IS DISTINCT FROM NEW.ressource_id
+                       OR OLD.horodatage IS DISTINCT FROM NEW.horodatage
+                       OR OLD.hash_precedent IS DISTINCT FROM NEW.hash_precedent
+                       OR OLD.hash_entree IS DISTINCT FROM NEW.hash_entree
+                       OR OLD.signature IS DISTINCT FROM NEW.signature
+                       OR NOT (
+                           OLD.format_version IS NOT DISTINCT FROM NEW.format_version
+                           OR (OLD.format_version IS NULL AND NEW.format_version IN (0, 1))
+                       )
+                       OR NOT (
+                           OLD.signature_key_id IS NOT DISTINCT FROM NEW.signature_key_id
+                           OR (OLD.signature_key_id IS NULL AND NEW.signature_key_id IS NOT NULL)
+                       ) THEN
+                        RAISE EXCEPTION 'journal_audit is append-only';
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql
+                """
+            )
+            existe = connexion.exec_driver_sql(
+                """SELECT EXISTS (
+                    SELECT 1 FROM pg_trigger
+                    WHERE tgname = 'journal_audit_append_only_guard_trigger'
+                      AND tgrelid = 'journal_audit'::regclass
+                      AND NOT tgisinternal
+                )"""
+            ).scalar_one()
+            if not existe:
+                connexion.exec_driver_sql(
+                    """
+                    CREATE TRIGGER journal_audit_append_only_guard_trigger
+                    BEFORE UPDATE OR DELETE ON journal_audit
+                    FOR EACH ROW EXECUTE FUNCTION journal_audit_append_only_guard()
+                    """
+                )
+            existe_truncate = connexion.exec_driver_sql(
+                """SELECT EXISTS (
+                    SELECT 1 FROM pg_trigger
+                    WHERE tgname = 'journal_audit_refuser_truncate_trigger'
+                      AND tgrelid = 'journal_audit'::regclass
+                      AND NOT tgisinternal
+                )"""
+            ).scalar_one()
+            if not existe_truncate:
+                connexion.exec_driver_sql(
+                    """
+                    CREATE TRIGGER journal_audit_refuser_truncate_trigger
+                    BEFORE TRUNCATE ON journal_audit
+                    FOR EACH STATEMENT EXECUTE FUNCTION journal_audit_append_only_guard()
+                    """
+                )
+    else:
+        raise RuntimeError(
+            f"Protections append-only indisponibles pour {cible.dialect.name}."
+        )
+
+
 def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
-    colonnes = {
+    colonnes_demande = {
         colonne["name"]
         for colonne in sa_inspect(engine).get_columns(DemandeValidation.__tablename__)
     }
-    attendues = {colonne.name for colonne in DemandeValidation.__table__.columns}
-    manquantes = attendues - colonnes
-    if manquantes:
+    attendues_demande = {colonne.name for colonne in DemandeValidation.__table__.columns}
+    manquantes_demande = attendues_demande - colonnes_demande
+    if manquantes_demande:
         raise RuntimeError(
             "Migration F5 requise pour demande_validation; colonnes absentes: "
-            + ", ".join(sorted(manquantes))
+            + ", ".join(sorted(manquantes_demande))
+        )
+
+    colonnes_journal = {
+        colonne["name"]
+        for colonne in sa_inspect(engine).get_columns(JournalAudit.__tablename__)
+    }
+    manquantes_journal = {"format_version", "signature_key_id"} - colonnes_journal
+    if manquantes_journal:
+        raise RuntimeError(
+            "Migration explicite du journal requise; colonnes absentes: "
+            + ", ".join(sorted(manquantes_journal))
         )
 
     # Les validateurs F5 utilisent les mêmes rôles RBAC que F2/F3/F4. Créer
@@ -291,6 +425,7 @@ def init_db() -> None:
             if role_nom_existant is None:
                 db.add(Role(id=role_id, nom=nom))
         db.commit()
+    _installer_protections_journal()
 
 
 def get_db() -> Generator[Session, None, None]:

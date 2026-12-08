@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test test/*.test.js"
+    "test": "node --test test/operationsPreuvesApi.test.js test/enrolement.test.js"
   },
   "dependencies": {
     "react": "^19.3.1",

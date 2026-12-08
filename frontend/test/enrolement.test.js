@@ -79,3 +79,27 @@ test("une erreur de l'API est remontée avec son message", async () => {
     /Aucun visage détecté/
   );
 });
+
+// ------------------------------------------------------------------ F7
+for (const [methode, action] of [
+  ["suspendre", "suspension"],
+  ["reactiver", "reactivation"],
+  ["revoquer", "revocation"],
+]) {
+  test(`F7 : ${methode} appelle POST /agents/{id}/${action} avec le JWT`, async () => {
+    let requete;
+    const fetchMock = async (url, options) => {
+      requete = { url, options };
+      return Response.json({ id: "agent-1", statut: "X", preuves_a_reaffecter: [] });
+    };
+    await agentsApi[methode](session, "agent-1", fetchMock);
+    assert.equal(requete.url, `/agents/agent-1/${action}`);
+    assert.equal(requete.options.method, "POST");
+    assert.equal(requete.options.headers.Authorization, "Bearer jwt-admin");
+  });
+}
+
+test("F7 : un refus de l'API (agent déjà révoqué) est remonté", async () => {
+  const fetchMock = async () => Response.json({ detail: "Agent déjà révoqué" }, { status: 409 });
+  await assert.rejects(agentsApi.revoquer(session, "agent-1", fetchMock), /déjà révoqué/);
+});

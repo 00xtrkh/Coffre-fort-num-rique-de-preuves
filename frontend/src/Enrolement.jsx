@@ -4,7 +4,7 @@ import { agentsApi } from "./agentsApi.js";
 import { genererPaireEd25519 } from "./crypto.js";
 import { Alert, Badge, Button, Card, CopyButton, Field, Icon } from "./Ui.jsx";
 
-// F1 : écran administrateur d'enrôlement d'un agent (Nissrin).
+// F1 : enrôlement d'un agent ; F7 : suspension, réactivation, révocation (Nissrin).
 
 const ROLES = ["DEPOSANT", "ENQUETEUR", "AUDITEUR", "ADMINISTRATEUR"];
 const MAX_CAPTURES = 3;
@@ -28,6 +28,8 @@ export default function Enrolement({ session }) {
   const [erreur, setErreur] = useState("");
   const [resultat, setResultat] = useState(null);
   const [agents, setAgents] = useState([]);
+  const [aConfirmer, setAConfirmer] = useState(null);
+  const [messageStatut, setMessageStatut] = useState(null);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -125,6 +127,68 @@ export default function Enrolement({ session }) {
     } finally {
       setOccupe(false);
     }
+  }
+
+  async function changerStatut(agent, action) {
+    setErreur("");
+    setMessageStatut(null);
+    setOccupe(true);
+    try {
+      const reponse = await agentsApi[action](session, agent.id);
+      let texte = `${agent.pseudonyme} : ${reponse.statut}.`;
+      if (action === "revoquer") {
+        const nombre = reponse.preuves_a_reaffecter?.length || 0;
+        texte +=
+          nombre > 0
+            ? ` ${nombre} preuve(s) détenue(s) à réaffecter par un transfert (F5).`
+            : " Aucune preuve détenue.";
+      }
+      setMessageStatut({ ton: action === "reactiver" ? "success" : "warning", texte });
+      setAConfirmer(null);
+      chargerAgents();
+    } catch (error) {
+      setErreur(error.message);
+    } finally {
+      setOccupe(false);
+    }
+  }
+
+  function actionsAgent(agent) {
+    if (agent.id === session?.charge?.sub) {
+      return <span className="muted">Vous</span>;
+    }
+    if (agent.statut === "REVOQUE") {
+      return <span className="muted">Définitif</span>;
+    }
+    if (aConfirmer === agent.id) {
+      return (
+        <div className="row">
+          <Button size="sm" variant="danger" onClick={() => changerStatut(agent, "revoquer")} disabled={occupe}>
+            Confirmer la révocation
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => setAConfirmer(null)}>
+            Annuler
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <div className="row">
+        {agent.statut === "ACTIF" && (
+          <Button size="sm" variant="secondary" onClick={() => changerStatut(agent, "suspendre")} disabled={occupe}>
+            Suspendre
+          </Button>
+        )}
+        {agent.statut === "SUSPENDU" && (
+          <Button size="sm" variant="secondary" onClick={() => changerStatut(agent, "reactiver")} disabled={occupe}>
+            Réactiver
+          </Button>
+        )}
+        <Button size="sm" variant="danger" onClick={() => setAConfirmer(agent.id)} disabled={occupe}>
+          Révoquer
+        </Button>
+      </div>
+    );
   }
 
   if (!estAdmin) {
@@ -299,6 +363,7 @@ export default function Enrolement({ session }) {
             </Button>
           }
         >
+          {messageStatut && <Alert tone={messageStatut.ton}>{messageStatut.texte}</Alert>}
           {agents.length === 0 ? (
             <p className="muted">Aucun agent.</p>
           ) : (
@@ -308,6 +373,7 @@ export default function Enrolement({ session }) {
                   <th>Pseudonyme</th>
                   <th>Rôle</th>
                   <th>Statut</th>
+                  <th>Actions (F7)</th>
                 </tr>
               </thead>
               <tbody>
@@ -318,6 +384,7 @@ export default function Enrolement({ session }) {
                     <td>
                       <Badge tone={TONS_STATUT[agent.statut] || "neutral"}>{agent.statut}</Badge>
                     </td>
+                    <td>{actionsAgent(agent)}</td>
                   </tr>
                 ))}
               </tbody>

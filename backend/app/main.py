@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from .api.auth import router as auth_router
 from .api.auth_alternatif import router as auth_alternatif_router
 from .api.health import router as health_router
+from .api.operations_preuves import router as operations_preuves_router
 from .api.preuves import router as preuves_router
 from .stockage.database import init_db
 
@@ -17,6 +18,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(auth_alternatif_router)
 app.include_router(preuves_router)
+app.include_router(operations_preuves_router)
 
 
 @app.on_event("startup")

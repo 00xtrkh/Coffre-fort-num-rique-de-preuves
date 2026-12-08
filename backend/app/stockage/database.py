@@ -14,11 +14,14 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Index,
     LargeBinary,
     SmallInteger,
     String,
     UniqueConstraint,
     create_engine,
+    inspect as sa_inspect,
+    select,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -179,6 +182,49 @@ class DemandeAccesAlterne(Base):
     quota_utilisations: Mapped[int] = mapped_column(Integer, default=1)
 
 
+class DemandeValidation(Base):
+    """Demande F5 de transfert ou d'export, compatible avec le schéma d'Aya."""
+
+    __tablename__ = "demande_validation"
+    __table_args__ = (
+        Index("ix_demande_validation_statut_date", "statut", "date_demande"),
+        Index("ix_demande_validation_demandeur_statut", "demandeur_id", "statut"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    preuve_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("preuve.id"), index=True
+    )
+    demandeur_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id"), index=True
+    )
+    validateur_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    destinataire_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent.id"), nullable=True
+    )
+    type_demande: Mapped[str] = mapped_column(String(15))
+    statut: Mapped[str] = mapped_column(String(15), default="EN_ATTENTE")
+    date_demande: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    # Champs ajoutés par F5. Ils restent NULL pour les lignes créées par le
+    # schéma initial d'Aya jusqu'à l'application de la migration manuelle.
+    motif: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    motif_refus: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    motif_echec: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    expire_a: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    date_approbation: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    date_execution: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 def _database_url() -> str:
     configured_url = os.getenv("DATABASE_URL")
     if configured_url:
@@ -210,6 +256,41 @@ def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
+    colonnes = {
+        colonne["name"]
+        for colonne in sa_inspect(engine).get_columns(DemandeValidation.__tablename__)
+    }
+    attendues = {colonne.name for colonne in DemandeValidation.__table__.columns}
+    manquantes = attendues - colonnes
+    if manquantes:
+        raise RuntimeError(
+            "Migration F5 requise pour demande_validation; colonnes absentes: "
+            + ", ".join(sorted(manquantes))
+        )
+
+    # Les validateurs F5 utilisent les mêmes rôles RBAC que F2/F3/F4. Créer
+    # seulement les définitions manquantes rend les installations fraîches
+    # utilisables sans remplacer un rôle déjà provisionné.
+    roles_attendus = (
+        (1, "DEPOSANT"),
+        (2, "ENQUETEUR"),
+        (3, "ADMINISTRATEUR"),
+        (4, "AUDITEUR"),
+    )
+    with SessionLocal() as db:
+        for role_id, nom in roles_attendus:
+            role_id_existant = db.get(Role, role_id)
+            if role_id_existant is not None:
+                if role_id_existant.nom != nom:
+                    raise RuntimeError(
+                        f"Rôle id={role_id} déjà utilisé par {role_id_existant.nom!r}; "
+                        f"attendu {nom!r}"
+                    )
+                continue
+            role_nom_existant = db.scalar(select(Role).where(Role.nom == nom))
+            if role_nom_existant is None:
+                db.add(Role(id=role_id, nom=nom))
+        db.commit()
 
 
 def get_db() -> Generator[Session, None, None]:

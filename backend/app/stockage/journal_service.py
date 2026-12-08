@@ -14,11 +14,13 @@ def journaliser(
     agent: Agent | None,
     action: str,
     ressource_id: str | None = None,
+    *,
+    commit: bool = True,
 ) -> None:
     agent_id = UUID(agent.id) if agent is not None else None
     ecrire_journal(
         agent_id,
         action,
         ressource_id,
-        repository=DepotJournalSQL(db),
+        repository=DepotJournalSQL(db, commit=commit),
     )

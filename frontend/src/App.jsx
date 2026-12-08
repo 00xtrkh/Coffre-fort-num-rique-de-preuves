@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
+import OperationsPreuves from "./OperationsPreuves.jsx";
 import { Icon } from "./Ui.jsx";
 
 const PAGES = [
   { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
   { id: "degrade", titre: "Mode dégradé", icone: "key" },
+  { id: "f5", titre: "Transfert & export", icone: "download" },
 ];
 
 export default function App() {
@@ -87,8 +89,10 @@ export default function App() {
         <div className="content">
           {onglet === "biometrie" ? (
             <AuthentificationBiometrie onSession={setSession} />
-          ) : (
+          ) : onglet === "degrade" ? (
             <ModeDegrade session={session} />
+          ) : (
+            <OperationsPreuves session={session} />
           )}
         </div>
       </div>

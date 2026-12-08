@@ -4,7 +4,7 @@ import hashlib
 from datetime import UTC
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..securite.signatures import signer_journal
@@ -21,10 +21,18 @@ def _identifiant(agent_id: UUID | None) -> str:
 class DepotJournalSQL:
     """Ajoute des entrées chaînées; la signature est active si configurée."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, *, commit: bool = True) -> None:
         self.db = db
+        self.commit = commit
 
     def ajouter(self, evenement: EvenementJournal, /) -> EvenementJournal:
+        # Verrou transactionnel commun à toutes les écritures du journal : la
+        # lecture de la tête et l'insertion doivent former une section critique.
+        # PostgreSQL libère ce verrou à la fin de la transaction, y compris en
+        # mode commit=False où l'appelant ajoute aussi ses écritures métier.
+        if self.db.bind is not None and self.db.bind.dialect.name == "postgresql":
+            self.db.execute(text("SELECT pg_advisory_xact_lock(4814669895268898)"))
+
         dernier = self.db.execute(
             select(JournalAudit).order_by(JournalAudit.id.desc()).limit(1)
         ).scalar_one_or_none()
@@ -53,5 +61,7 @@ class DepotJournalSQL:
                 signature=signature,
             )
         )
-        self.db.commit()
+        self.db.flush()
+        if self.commit:
+            self.db.commit()
         return evenement

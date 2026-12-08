@@ -51,7 +51,9 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
     return preuve
 
 
-def consulter_preuve(db: Session, preuve: Preuve) -> bytes:
+def consulter_preuve(
+    db: Session, preuve: Preuve, *, commit_on_integrity: bool = True
+) -> bytes:
     """Vérifie l'intégrité puis retourne le contenu déchiffré."""
 
     # F4 exige que le hash soit recalculé avant de servir le fichier.
@@ -65,6 +67,7 @@ def consulter_preuve(db: Session, preuve: Preuve) -> bytes:
         )
     except FichierPreuveError:
         preuve.statut = "SUSPECTE"
-        db.commit()
+        if commit_on_integrity:
+            db.commit()
         raise
     return contenu

@@ -8,7 +8,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 
 from app.main import app
 from app.securite.chiffrement import chiffrer_secret
@@ -28,6 +28,7 @@ from app.stockage.database import (
     JournalAudit,
     Role,
     SessionLocal,
+    _installer_protections_journal,
     init_db,
 )
 
@@ -163,6 +164,8 @@ def _actions(agent_id: str) -> list[str]:
 def _base_propre():
     init_db()
     with SessionLocal() as db:
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_delete"))
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_update"))
         for modele in (
             JournalAudit,
             DemandeAccesAlterne,
@@ -173,6 +176,7 @@ def _base_propre():
         ):
             db.execute(delete(modele))
         db.commit()
+    _installer_protections_journal()
     yield
 
 
@@ -340,6 +344,77 @@ def test_quota_epuise_refuse() -> None:
     assert response.status_code == 401
 
 
+def test_consommation_quota_conditionnelle_ne_peut_pas_depassement() -> None:
+    from app.api.auth_alternatif import _consommer_quota
+
+    with SessionLocal() as db:
+        demandeur, _, _ = _creer_agent(db)
+        demande = DemandeAccesAlterne(
+            id=str(uuid4()),
+            demandeur_id=demandeur.id,
+            statut="APPROUVEE",
+            motif="capteur hors service",
+            date_demande=datetime.now(UTC),
+            expire_a=datetime.now(UTC) + timedelta(minutes=5),
+            utilisations=0,
+            quota_utilisations=1,
+        )
+        db.add(demande)
+        db.commit()
+        demande_id = demande.id
+
+        maintenant = datetime.now(UTC)
+        assert _consommer_quota(db, demande_id, maintenant)
+        db.commit()
+        # Une deuxième requête, même si elle avait lu l'ancienne valeur,
+        # ne peut pas dépasser le quota grâce au prédicat SQL atomique.
+        assert not _consommer_quota(db, demande_id, maintenant)
+        db.rollback()
+
+    with SessionLocal() as db:
+        demande = db.get(DemandeAccesAlterne, demande_id)
+        assert demande is not None
+        assert demande.utilisations == 1
+
+
+def test_decision_conditionnelle_ne_peut_pas_etre_remplacee() -> None:
+    from app.api.auth_alternatif import _enregistrer_decision
+
+    with SessionLocal() as db:
+        demandeur, _, _ = _creer_agent(db)
+        premier_validateur, _, _ = _creer_agent(db, "ENQUETEUR")
+        second_validateur, _, _ = _creer_agent(db, "ENQUETEUR")
+        demande = DemandeAccesAlterne(
+            id=str(uuid4()),
+            demandeur_id=demandeur.id,
+            statut="EN_ATTENTE",
+            motif="capteur hors service",
+            date_demande=datetime.now(UTC),
+            expire_a=datetime.now(UTC) + timedelta(minutes=5),
+            utilisations=0,
+            quota_utilisations=1,
+        )
+        db.add(demande)
+        db.commit()
+        demande_id = demande.id
+
+        maintenant = datetime.now(UTC)
+        assert _enregistrer_decision(
+            db, demande_id, premier_validateur.id, "APPROUVEE", maintenant
+        )
+        db.commit()
+        assert not _enregistrer_decision(
+            db, demande_id, second_validateur.id, "REFUSEE", maintenant
+        )
+        db.rollback()
+
+    with SessionLocal() as db:
+        demande = db.get(DemandeAccesAlterne, demande_id)
+        assert demande is not None
+        assert demande.statut == "APPROUVEE"
+        assert demande.validateur_id == premier_validateur.id
+
+
 def test_signature_invalide_refusee() -> None:
     with SessionLocal() as db:
         demandeur, cle, secret = _creer_agent(db)
@@ -389,3 +464,106 @@ def test_session_restreinte_ne_peut_pas_deposer() -> None:
 
     assert depot.status_code == 403
     assert depot.json()["detail"] == "Portée insuffisante"
+
+
+def test_creation_demande_est_annulee_si_audit_indisponible(monkeypatch) -> None:
+    from app.api import auth_alternatif as api_auth
+
+    with SessionLocal() as db:
+        demandeur, _, _ = _creer_agent(db)
+
+    def audit_indisponible(*args, **kwargs):
+        raise RuntimeError("audit indisponible")
+
+    monkeypatch.setattr(api_auth, "journaliser", audit_indisponible)
+    with TestClient(app) as client:
+        response = client.post(
+            "/auth/alternatif/demande",
+            json={"agent_id": demandeur.id, "motif": "capteur hors service"},
+        )
+
+    assert response.status_code == 503
+    with SessionLocal() as db:
+        assert not list(db.execute(select(DemandeAccesAlterne)).scalars())
+
+
+def test_decision_est_annulee_si_audit_indisponible(monkeypatch) -> None:
+    from app.api import auth_alternatif as api_auth
+
+    with SessionLocal() as db:
+        demandeur, _, _ = _creer_agent(db)
+        validateur, _, _ = _creer_agent(db, "ENQUETEUR")
+
+    with TestClient(app) as client:
+        demande = _demande(client, demandeur)
+        jeton = _jeton(validateur, "ENQUETEUR")
+
+    def audit_indisponible(*args, **kwargs):
+        raise RuntimeError("audit indisponible")
+
+    monkeypatch.setattr(api_auth, "journaliser", audit_indisponible)
+    with TestClient(app) as client:
+        response = _valider(client, jeton, demande["demande_id"])
+
+    assert response.status_code == 503
+    with SessionLocal() as db:
+        demande_db = db.get(DemandeAccesAlterne, demande["demande_id"])
+        assert demande_db is not None
+        assert demande_db.statut == "EN_ATTENTE"
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.agent_id == validateur.id
+                )
+            ).scalars()
+        )
+        assert "ACCES_ALTERNATIF_VALIDATION" not in actions
+
+
+def test_quota_et_session_ne_sont_pas_valides_si_audit_indisponible(
+    monkeypatch,
+) -> None:
+    from app.api import auth_alternatif as api_auth
+
+    with SessionLocal() as db:
+        demandeur, cle, secret = _creer_agent(db)
+        validateur, _, _ = _creer_agent(db, "ENQUETEUR")
+
+    with TestClient(app) as client:
+        demande = _demande(client, demandeur)
+        assert _valider(
+            client, _jeton(validateur, "ENQUETEUR"), demande["demande_id"]
+        ).status_code == 200
+        nonce = _defi(client, demandeur)
+
+    def audit_indisponible(*args, **kwargs):
+        raise RuntimeError("audit indisponible")
+
+    monkeypatch.setattr(api_auth, "journaliser", audit_indisponible)
+    with TestClient(app) as client:
+        response = _verifier(
+            client,
+            demandeur,
+            demande["demande_id"],
+            cle,
+            nonce,
+            code_totp=pyotp.TOTP(secret).now(),
+        )
+
+    assert response.status_code == 503
+    with SessionLocal() as db:
+        demande_db = db.get(DemandeAccesAlterne, demande["demande_id"])
+        nonce_db = db.execute(
+            select(DefiNonce).where(DefiNonce.nonce == base64.urlsafe_b64decode(nonce))
+        ).scalar_one()
+        assert demande_db is not None
+        assert demande_db.utilisations == 0
+        assert nonce_db.utilise is True
+        actions = list(
+            db.execute(
+                select(JournalAudit.action).where(
+                    JournalAudit.agent_id == demandeur.id
+                )
+            ).scalars()
+        )
+        assert "ACCES_ALTERNATIF_OK" not in actions

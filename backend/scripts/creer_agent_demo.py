@@ -37,6 +37,7 @@ from app.stockage.database import (
     SessionLocal,
     init_db,
 )
+from app.stockage.journal_service import journaliser
 
 RACINE = Path(__file__).resolve().parents[1]
 
@@ -94,14 +95,14 @@ def creer_agent(
                 id=str(uuid.uuid4()),
                 pseudonyme="demo-f2",
                 role_id=role.id,
-                statut="ACTIF",
+                statut="EN_ENROLEMENT",
                 cle_publique=publique,
             )
             db.add(agent)
             db.flush()
         else:
             agent.role_id = role.id
-            agent.statut = "ACTIF"
+            agent.statut = "EN_ENROLEMENT"
             agent.cle_publique = publique
             agent.echecs_consecutifs = 0
             agent.verrouille_jusqua = None
@@ -123,9 +124,6 @@ def creer_agent(
                     iv=iv,
                 )
             )
-        db.commit()
-        db.refresh(agent)
-
         # Méthode alternative F8 : mot de passe Argon2id + secret TOTP chiffré.
         secret_totp = generer_secret()
         secret_chiffre, iv_secret = chiffrer_secret(secret_totp.encode())
@@ -144,6 +142,8 @@ def creer_agent(
             acces.totp_secret_chiffre = secret_chiffre
             acces.iv = iv_secret
             acces.actif = True
+        agent.statut = "ACTIF"
+        journaliser(db, agent, "ENROLEMENT", agent.id, commit=False)
         db.commit()
         db.refresh(agent)
 

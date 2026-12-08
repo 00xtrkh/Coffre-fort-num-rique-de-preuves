@@ -12,6 +12,7 @@ export default defineConfig({
       "/auth": { target: cibleApi, changeOrigin: true },
       "/agents": { target: cibleApi, changeOrigin: true },
       "/health": { target: cibleApi, changeOrigin: true },
+      "/audit": { target: cibleApi, changeOrigin: true },
       "/preuves": { target: cibleApi, changeOrigin: true },
       "/operations-preuves": { target: cibleApi, changeOrigin: true },
     },

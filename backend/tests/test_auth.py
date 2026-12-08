@@ -2,13 +2,14 @@ import base64
 import importlib.util
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 
 from app.biometrie.descripteurs import (
     creer_gabarit_empreinte,
@@ -25,6 +26,7 @@ from app.stockage.database import (
     JournalAudit,
     Role,
     SessionLocal,
+    _installer_protections_journal,
     init_db,
 )
 
@@ -162,9 +164,12 @@ def _echecs(agent_id: str) -> int:
 def _base_propre():
     init_db()
     with SessionLocal() as db:
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_delete"))
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_update"))
         for modele in (JournalAudit, DefiNonce, GabaritBiometrique, Agent):
             db.execute(delete(modele))
         db.commit()
+    _installer_protections_journal()
     yield
 
 
@@ -342,3 +347,58 @@ def test_capture_invalide_ne_compte_pas_comme_echec() -> None:
     assert response.status_code == 400
     assert response.json()["detail"] == "Capture invalide"
     assert _echecs(agent.id) == 0
+
+
+def test_succes_authentification_et_audit_sont_valides_ensemble(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {})
+    monkeypatch.setattr(
+        api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 200
+    assert _actions(agent.id) == ["AUTH_OK"]
+
+
+def test_echec_audit_annule_la_reinitialisation_des_compteurs_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {})
+    monkeypatch.setattr(
+        api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
+        agent_id = agent.id
+        db.execute(
+            update(Agent)
+            .where(Agent.id == agent_id)
+            .values(echecs_consecutifs=2)
+        )
+        db.commit()
+
+    def journal_indisponible(*args, **kwargs):
+        raise RuntimeError("journal indisponible")
+
+    monkeypatch.setattr(api_auth, "journaliser", journal_indisponible)
+    with TestClient(app) as client:
+        reference_agent = SimpleNamespace(id=agent_id)
+        defi = _defi(client, reference_agent)
+        response = _verifier(
+            client, reference_agent, cle, defi, visage, empreinte
+        )
+
+    assert response.status_code == 503
+    assert _echecs(agent_id) == 2
+    assert "AUTH_OK" not in _actions(agent_id)

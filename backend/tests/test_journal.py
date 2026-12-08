@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -78,9 +77,7 @@ def test_accepte_une_action_future_et_les_longueurs_maximales(
     ],
 )
 def test_refuse_une_action_invalide(
-    repository: DepotJournalMemoire,
-    action: Any,
-    erreur_attendue: type[Exception],
+    repository: DepotJournalMemoire, action, erreur_attendue: type[Exception],
 ) -> None:
     with pytest.raises(erreur_attendue, match="action"):
         ecrire_journal(uuid4(), action, repository=repository)
@@ -96,9 +93,7 @@ def test_refuse_une_action_invalide(
     ],
 )
 def test_refuse_une_ressource_invalide(
-    repository: DepotJournalMemoire,
-    ressource_id: Any,
-    erreur_attendue: type[Exception],
+    repository: DepotJournalMemoire, ressource_id, erreur_attendue: type[Exception],
 ) -> None:
     with pytest.raises(erreur_attendue, match="ressource_id"):
         ecrire_journal(uuid4(), "CONSULTATION", ressource_id, repository=repository)
@@ -135,6 +130,7 @@ def test_enregistre_plusieurs_evenements_independants(repository: DepotJournalMe
 
     assert repository.evenements == [depot, consultation]
     assert depot is not consultation
-    assert (depot.agent_id, consultation.agent_id) == (deposant_id, consultant_id)
-    assert (depot.action, consultation.action) == ("DEPOT_PREUVE", "CONSULTATION")
-    assert (depot.ressource_id, consultation.ressource_id) == ("preuve-1", "preuve-2")
+    assert (depot.agent_id, depot.action, depot.ressource_id) == (deposant_id, "DEPOT_PREUVE", "preuve-1")
+    assert (consultation.agent_id, consultation.action, consultation.ressource_id) == (
+        consultant_id, "CONSULTATION", "preuve-2",
+    )

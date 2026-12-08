@@ -201,3 +201,58 @@ def lister_agents(
     agent_autorise(db, claims, (ROLE_ADMIN,))
     agents = db.scalars(select(Agent).order_by(Agent.pseudonyme)).all()
     return [_resume(agent) for agent in agents]
+
+
+class ReponseCycleVie(BaseModel):
+    agent_id: str
+    statut: str
+    evenement: str
+
+
+def _commit_avec_audit(db: Session, acteur: Agent, cible: Agent, action: str) -> None:
+    """Valide la transition d'état et son événement d'audit dans une transaction."""
+    try:
+        journaliser(db, acteur, action, cible.id, commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Cycle de vie annulé : journalisation indisponible",
+        ) from exc
+
+
+@router.post("/{agent_id}/suspension", response_model=ReponseCycleVie)
+def suspendre(
+    agent_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    claims: Annotated[dict, Depends(_admin)],
+) -> ReponseCycleVie:
+    acteur = agent_autorise(db, claims, (ROLE_ADMIN,))
+    cible = db.get(Agent, agent_id)
+    if cible is None:
+        raise HTTPException(status_code=404, detail="Agent introuvable")
+    if cible.statut != "ACTIF":
+        raise HTTPException(status_code=409, detail="Seul un agent actif peut être suspendu")
+
+    cible.statut = "SUSPENDU"
+    _commit_avec_audit(db, acteur, cible, "SUSPENSION")
+    return ReponseCycleVie(agent_id=cible.id, statut=cible.statut, evenement="SUSPENSION")
+
+
+@router.post("/{agent_id}/revocation", response_model=ReponseCycleVie)
+def revoquer(
+    agent_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    claims: Annotated[dict, Depends(_admin)],
+) -> ReponseCycleVie:
+    acteur = agent_autorise(db, claims, (ROLE_ADMIN,))
+    cible = db.get(Agent, agent_id)
+    if cible is None:
+        raise HTTPException(status_code=404, detail="Agent introuvable")
+    if cible.statut not in ("ACTIF", "SUSPENDU", "EN_ENROLEMENT"):
+        raise HTTPException(status_code=409, detail="L’agent ne peut plus être révoqué")
+
+    cible.statut = "REVOQUE"
+    _commit_avec_audit(db, acteur, cible, "REVOCATION")
+    return ReponseCycleVie(agent_id=cible.id, statut=cible.statut, evenement="REVOCATION")

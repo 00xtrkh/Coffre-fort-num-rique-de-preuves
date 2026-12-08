@@ -19,8 +19,8 @@ COPY app/ ./app/
 COPY tests/ ./tests/
 COPY scripts/ ./scripts/
 
-RUN mkdir -p /app/storage /app/models/insightface \
-    && chown -R app:app /app/storage /app/models
+RUN mkdir -p /app/storage /app/anchors /app/models/insightface \
+    && chown -R app:app /app/storage /app/anchors /app/models
 
 USER app:app
 

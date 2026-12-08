@@ -1,6 +1,7 @@
 """Routes F3/F4 d'Aya : dépôt et consultation intégrée des preuves."""
 
 from typing import Annotated
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -9,9 +10,10 @@ from sqlalchemy.orm import Session
 
 from ..securite.jetons import PORTEE_COMPLETE, PORTEE_CONSULTATION
 from ..securite.rbac import exiger_role
-from ..stockage.database import Preuve, get_db
+from ..stockage.database import Agent, Preuve, get_db
 from ..stockage.depot import consulter_preuve, deposer_preuve
 from ..stockage.fichiers import FichierPreuveError
+from ..stockage.journal_service import journaliser
 
 router = APIRouter(prefix="/preuves", tags=["preuves"])
 
@@ -37,7 +39,17 @@ async def deposer(
     except FichierPreuveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # F6 (Ayoub) : écrire DEPOT_PREUVE dans le journal chaîné.
+    try:
+        agent = db.get(Agent, claims["sub"])
+        journaliser(db, agent, "DEPOT_PREUVE", preuve.id, commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        Path(preuve.chemin_fichier_chiffre).unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
+
     return RecuPreuve(
         id=preuve.id, hash_sha256=preuve.hash_sha256, nom_fichier=preuve.nom_fichier
     )
@@ -64,10 +76,27 @@ def consulter(
     if preuve is None:
         raise HTTPException(status_code=404, detail="Preuve introuvable")
     try:
-        contenu = consulter_preuve(db, preuve)
+        contenu = consulter_preuve(db, preuve, commit_on_integrity=False)
     except FichierPreuveError as exc:
-        # F6 (Ayoub) : écrire ALERTE_INTEGRITE dans le journal chaîné.
+        try:
+            agent = db.get(Agent, claims["sub"])
+            journaliser(db, agent, "ALERTE_INTEGRITE", preuve.id, commit=False)
+            db.commit()
+        except Exception as journal_exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=503, detail="Journalisation indisponible"
+            ) from journal_exc
         raise HTTPException(status_code=409, detail="ALERTE_INTEGRITE") from exc
+    agent = db.get(Agent, claims["sub"])
+    try:
+        journaliser(db, agent, "CONSULTATION", preuve.id, commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
     return StreamingResponse(
         iter([contenu]),
         media_type="application/octet-stream",

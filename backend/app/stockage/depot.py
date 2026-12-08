@@ -46,8 +46,6 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
         iv_cle=iv_cle,
     )
     db.add(preuve)
-    db.commit()
-    db.refresh(preuve)
     return preuve
 
 

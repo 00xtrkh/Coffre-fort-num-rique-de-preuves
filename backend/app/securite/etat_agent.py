@@ -35,22 +35,26 @@ def agent_utilisable(agent: Agent | None) -> bool:
     return True
 
 
-def enregistrer_echec(db: Session, agent: Agent) -> None:
+def enregistrer_echec(db: Session, agent: Agent, *, commit: bool = True) -> None:
     db.execute(
         update(Agent)
         .where(Agent.id == agent.id)
         .values(echecs_consecutifs=Agent.echecs_consecutifs + 1)
     )
-    db.commit()
+    db.flush()
     db.refresh(agent)
     if agent.echecs_consecutifs >= max_echecs():
         agent.verrouille_jusqua = datetime.now(UTC) + timedelta(
             seconds=duree_verrou()
         )
+    if commit:
         db.commit()
 
 
-def reinitialiser_echecs(db: Session, agent: Agent) -> None:
+def reinitialiser_echecs(
+    db: Session, agent: Agent, *, commit: bool = True
+) -> None:
     agent.echecs_consecutifs = 0
     agent.verrouille_jusqua = None
-    db.commit()
+    if commit:
+        db.commit()

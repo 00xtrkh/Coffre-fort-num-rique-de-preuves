@@ -9,11 +9,13 @@ services:
       DB_HOST: db
       DB_PORT: "5432"
       INSIGHTFACE_ROOT: /app/models/insightface
+      JOURNAL_ANCHOR_FILE: /app/anchors/journal.jsonl
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./frontend/public/demo:/app/demo:ro
       - insightface_models:/app/models/insightface
+      - audit_anchors:/app/anchors
     depends_on:
       db:
         condition: service_healthy
@@ -32,6 +34,24 @@ services:
       - "127.0.0.1:5173:80"
     depends_on:
       backend:
+        condition: service_healthy
+
+  audit-anchor-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      JOURNAL_ANCHOR_FILE: /app/anchors/journal.jsonl
+    command: ["python", "-m", "scripts.worker_ancrage"]
+    restart: unless-stopped
+    volumes:
+      - audit_anchors:/app/anchors
+    depends_on:
+      db:
         condition: service_healthy
 
   db:
@@ -54,3 +74,4 @@ services:
 volumes:
   postgres_data:
   insightface_models:
+  audit_anchors:

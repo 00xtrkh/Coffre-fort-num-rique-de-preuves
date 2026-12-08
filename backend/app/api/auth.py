@@ -55,12 +55,30 @@ def _decoder_base64url(valeur: str) -> bytes:
 
 
 def _refuser(db: Session, agent: Agent | None, action: str = "AUTH_REFUS") -> None:
-    if agent is not None:
-        enregistrer_echec(db, agent)
-    journaliser(db, agent, action)
+    _journaliser_echec(db, agent, action)
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
     )
+
+
+def _journaliser_echec(
+    db: Session,
+    agent: Agent | None,
+    action: str,
+    *,
+    incrementer: bool = True,
+) -> None:
+    """Persiste compteur de refus et trace ensemble, sans masquer un défaut d'audit."""
+    try:
+        if agent is not None and incrementer:
+            enregistrer_echec(db, agent, commit=False)
+        journaliser(db, agent, action, commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
 
 
 def _charger_gabarits(db: Session, agent_id: str) -> dict[str, bytes]:
@@ -109,7 +127,7 @@ async def verifier(
         _refuser(db, agent)
 
     if not consommer_defi(db, agent.id, nonce_bytes):
-        journaliser(db, agent, "AUTH_REJEU")
+        _journaliser_echec(db, agent, "AUTH_REJEU", incrementer=False)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
         )
@@ -127,6 +145,7 @@ async def verifier(
     try:
         resultat = evaluer(_charger_gabarits(db, agent.id), captures)
     except QualiteInsuffisante as exc:
+        _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Capture invalide"
         ) from exc
@@ -134,9 +153,16 @@ async def verifier(
     if not resultat.accepte:
         _refuser(db, agent)
 
-    reinitialiser_echecs(db, agent)
+    reinitialiser_echecs(db, agent, commit=False)
     jeton = creer_jeton(agent)
-    journaliser(db, agent, "AUTH_OK")
+    try:
+        journaliser(db, agent, "AUTH_OK", commit=False)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503, detail="Journalisation indisponible"
+        ) from exc
     return ReponseAuth(
         jeton=jeton,
         expire_dans=duree_jeton_secondes(),

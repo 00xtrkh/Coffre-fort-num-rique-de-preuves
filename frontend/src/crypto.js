@@ -85,3 +85,27 @@ export function decoderChargeJwt(jeton) {
   const octets = b64urlDecode(charge);
   return JSON.parse(new TextDecoder().decode(octets));
 }
+
+/**
+ * F1 : génère la paire de clés Ed25519 de l'agent dans le navigateur.
+ * Seule la clé publique est envoyée au serveur ; la graine (clé privée)
+ * est remise à l'agent et n'est jamais transmise à l'API.
+ */
+export async function genererPaireEd25519() {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("WebCrypto indisponible (HTTPS ou localhost requis).");
+  }
+  const paire = await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
+    "sign",
+    "verify",
+  ]);
+  const publique = new Uint8Array(
+    await crypto.subtle.exportKey("raw", paire.publicKey)
+  );
+  const pkcs8 = new Uint8Array(
+    await crypto.subtle.exportKey("pkcs8", paire.privateKey)
+  );
+  // Le PKCS#8 Ed25519 se termine par la graine de 32 octets.
+  const graine = pkcs8.slice(pkcs8.length - 32);
+  return { clePublique: b64urlEncode(publique), graine: b64urlEncode(graine) };
+}

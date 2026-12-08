@@ -1126,3 +1126,20 @@ pre.claims {
   .f5-details { grid-template-columns: 1fr; }
   .f5-details dd { margin-bottom: 0.4rem; }
 }
+
+/* F1 : liste des agents (Nissrin) */
+.table-agents {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.table-agents th,
+.table-agents td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.table-agents th {
+  color: var(--muted);
+  font-weight: 600;
+}

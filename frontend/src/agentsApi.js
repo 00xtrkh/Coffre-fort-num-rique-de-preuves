@@ -1,4 +1,4 @@
-// F1 : appels API de l'enrôlement (Nissrin).
+// F1 (enrôlement) et F7 (suspension, réactivation, révocation) — Nissrin.
 
 async function lireReponse(reponse) {
   const corps = await reponse.json().catch(() => ({}));
@@ -15,7 +15,23 @@ function entete(session) {
   return { Authorization: `Bearer ${session?.jeton || ""}` };
 }
 
+async function changerStatut(session, agentId, action, fetchImpl) {
+  return lireReponse(
+    await fetchImpl(`/agents/${encodeURIComponent(agentId)}/${action}`, {
+      method: "POST",
+      headers: entete(session),
+    })
+  );
+}
+
 export const agentsApi = {
+  suspendre: (session, agentId, fetchImpl = fetch) =>
+    changerStatut(session, agentId, "suspension", fetchImpl),
+  reactiver: (session, agentId, fetchImpl = fetch) =>
+    changerStatut(session, agentId, "reactivation", fetchImpl),
+  revoquer: (session, agentId, fetchImpl = fetch) =>
+    changerStatut(session, agentId, "revocation", fetchImpl),
+
   lister: async (session, fetchImpl = fetch) =>
     lireReponse(await fetchImpl("/agents", { headers: entete(session) })),
 

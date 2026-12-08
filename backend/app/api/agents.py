@@ -1,4 +1,4 @@
-"""Routes F1 : enrôlement d'un agent par un administrateur (Nissrin).
+"""Routes F1 (enrôlement) et F7 (suspension, réactivation, révocation) — Nissrin.
 
 Parcours : l'administrateur, authentifié en F2, envoie les captures (visage,
 empreinte) et la clé publique Ed25519 générée dans le navigateur de l'agent.
@@ -17,7 +17,7 @@ from typing import Annotated
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..biometrie import empreinte, visage
@@ -26,7 +26,15 @@ from ..biometrie.images import charger_image
 from ..securite.chiffrement import chiffrer_gabarit
 from ..securite.jetons import PORTEE_COMPLETE
 from ..securite.rbac import exiger_role
-from ..stockage.database import Agent, GabaritBiometrique, Role, get_db
+from ..stockage.database import (
+    AccesAlternatif,
+    Agent,
+    DefiNonce,
+    GabaritBiometrique,
+    Preuve,
+    Role,
+    get_db,
+)
 from ..stockage.journal_service import journaliser
 from ..stockage.operations_preuves import agent_autorise
 
@@ -203,14 +211,24 @@ def lister_agents(
     return [_resume(agent) for agent in agents]
 
 
+# ---------------------------------------------------------------------------
+# F7 : suspension, réactivation et révocation (Nissrin)
+# La journalisation transactionnelle (_commit_avec_audit) vient de F6 (Ayoub).
+# ---------------------------------------------------------------------------
+
+
 class ReponseCycleVie(BaseModel):
     agent_id: str
     statut: str
     evenement: str
+    preuves_a_reaffecter: list[str] = []
 
 
 def _commit_avec_audit(db: Session, acteur: Agent, cible: Agent, action: str) -> None:
-    """Valide la transition d'état et son événement d'audit dans une transaction."""
+    """Valide la transition d'état et son événement d'audit dans une transaction.
+
+    Si le journal échoue, tout est annulé (statut, gabarits supprimés, etc.).
+    """
     try:
         journaliser(db, acteur, action, cible.id, commit=False)
         db.commit()
@@ -222,22 +240,62 @@ def _commit_avec_audit(db: Session, acteur: Agent, cible: Agent, action: str) ->
         ) from exc
 
 
+def _cible(db: Session, agent_id: str, acteur: Agent) -> Agent:
+    cible = db.get(Agent, agent_id)
+    if cible is None:
+        raise HTTPException(status_code=404, detail="Agent introuvable")
+    if cible.id == acteur.id:
+        raise HTTPException(
+            status_code=400,
+            detail="Un administrateur ne peut pas modifier son propre statut",
+        )
+    return cible
+
+
+def _invalider_defis(db: Session, cible: Agent) -> None:
+    """Les défis F2 en cours de l'agent ne pourront plus être utilisés.
+
+    Les sessions (JWT) déjà ouvertes sont refusées par le RBAC
+    (securite/rbac.py) dès que l'agent n'est plus ACTIF.
+    """
+    db.execute(delete(DefiNonce).where(DefiNonce.agent_id == cible.id))
+
+
 @router.post("/{agent_id}/suspension", response_model=ReponseCycleVie)
 def suspendre(
     agent_id: str,
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[dict, Depends(_admin)],
 ) -> ReponseCycleVie:
+    """Suspension temporaire : accès bloqué, gabarits et clé conservés."""
     acteur = agent_autorise(db, claims, (ROLE_ADMIN,))
-    cible = db.get(Agent, agent_id)
-    if cible is None:
-        raise HTTPException(status_code=404, detail="Agent introuvable")
+    cible = _cible(db, agent_id, acteur)
     if cible.statut != "ACTIF":
         raise HTTPException(status_code=409, detail="Seul un agent actif peut être suspendu")
 
     cible.statut = "SUSPENDU"
+    _invalider_defis(db, cible)
     _commit_avec_audit(db, acteur, cible, "SUSPENSION")
     return ReponseCycleVie(agent_id=cible.id, statut=cible.statut, evenement="SUSPENSION")
+
+
+@router.post("/{agent_id}/reactivation", response_model=ReponseCycleVie)
+def reactiver(
+    agent_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    claims: Annotated[dict, Depends(_admin)],
+) -> ReponseCycleVie:
+    """Fin de suspension. Une révocation, elle, est définitive."""
+    acteur = agent_autorise(db, claims, (ROLE_ADMIN,))
+    cible = _cible(db, agent_id, acteur)
+    if cible.statut != "SUSPENDU":
+        raise HTTPException(status_code=409, detail="Seul un agent suspendu peut être réactivé")
+
+    cible.statut = "ACTIF"
+    cible.echecs_consecutifs = 0
+    cible.verrouille_jusqua = None
+    _commit_avec_audit(db, acteur, cible, "REACTIVATION")
+    return ReponseCycleVie(agent_id=cible.id, statut=cible.statut, evenement="REACTIVATION")
 
 
 @router.post("/{agent_id}/revocation", response_model=ReponseCycleVie)
@@ -246,13 +304,34 @@ def revoquer(
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[dict, Depends(_admin)],
 ) -> ReponseCycleVie:
+    """Révocation définitive.
+
+    - statut REVOQUE : sessions refusées immédiatement, authentification impossible ;
+    - gabarits biométriques supprimés ;
+    - clé publique révoquée (plus jamais acceptée, conservée pour l'archive) ;
+    - accès alternatif F8 désactivé ;
+    - pseudonyme et historique conservés dans le journal ;
+    - preuves détenues signalées pour réaffectation (transfert F5).
+    """
     acteur = agent_autorise(db, claims, (ROLE_ADMIN,))
-    cible = db.get(Agent, agent_id)
-    if cible is None:
-        raise HTTPException(status_code=404, detail="Agent introuvable")
+    cible = _cible(db, agent_id, acteur)
     if cible.statut not in ("ACTIF", "SUSPENDU", "EN_ENROLEMENT"):
         raise HTTPException(status_code=409, detail="L’agent ne peut plus être révoqué")
 
     cible.statut = "REVOQUE"
+    db.execute(delete(GabaritBiometrique).where(GabaritBiometrique.agent_id == cible.id))
+    acces = db.get(AccesAlternatif, cible.id)
+    if acces is not None:
+        acces.actif = False
+    _invalider_defis(db, cible)
     _commit_avec_audit(db, acteur, cible, "REVOCATION")
-    return ReponseCycleVie(agent_id=cible.id, statut=cible.statut, evenement="REVOCATION")
+
+    preuves = db.scalars(
+        select(Preuve.id).where(Preuve.detenteur_actuel == cible.id).order_by(Preuve.date_depot)
+    ).all()
+    return ReponseCycleVie(
+        agent_id=cible.id,
+        statut=cible.statut,
+        evenement="REVOCATION",
+        preuves_a_reaffecter=list(preuves),
+    )

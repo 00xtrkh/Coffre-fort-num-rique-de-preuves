@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
+import Enrolement from "./Enrolement.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
 import OperationsPreuves from "./OperationsPreuves.jsx";
 import AuditVerification from "./AuditVerification.jsx";
@@ -8,6 +9,7 @@ import { Icon } from "./Ui.jsx";
 
 const PAGES = [
   { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
+  { id: "enrolement", titre: "Enrôlement", icone: "user" },
   { id: "degrade", titre: "Mode dégradé", icone: "key" },
   { id: "f5", titre: "Transfert & export", icone: "download" },
 ];
@@ -98,6 +100,8 @@ export default function App() {
         <div className="content">
           {onglet === "biometrie" ? (
             <AuthentificationBiometrie onSession={setSession} />
+          ) : onglet === "enrolement" ? (
+            <Enrolement session={session} />
           ) : onglet === "degrade" ? (
             <ModeDegrade session={session} />
           ) : onglet === "audit" && auditeur ? (

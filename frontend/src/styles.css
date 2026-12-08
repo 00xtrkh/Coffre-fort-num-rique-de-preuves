@@ -1231,3 +1231,20 @@ pre.claims {
   .f6-detail-row > span:first-child { flex-basis: auto; }
   .f6-hash { text-align: left; }
 }
+
+/* F1 : liste des agents (Nisrine) */
+.table-agents {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.table-agents th,
+.table-agents td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.table-agents th {
+  color: var(--muted);
+  font-weight: 600;
+}

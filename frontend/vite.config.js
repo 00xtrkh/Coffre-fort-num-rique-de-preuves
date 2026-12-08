@@ -10,7 +10,9 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/auth": { target: cibleApi, changeOrigin: true },
+      "/agents": { target: cibleApi, changeOrigin: true },
       "/health": { target: cibleApi, changeOrigin: true },
+      "/audit": { target: cibleApi, changeOrigin: true },
       "/preuves": { target: cibleApi, changeOrigin: true },
       "/operations-preuves": { target: cibleApi, changeOrigin: true },
     },

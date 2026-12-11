@@ -1045,6 +1045,60 @@ pre.claims {
   font-size: 0.84rem;
 }
 
+.preuve-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.preuve-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.preuve-suspecte {
+  border-color: #fecaca;
+  background: var(--danger-soft);
+}
+
+.preuve-meta {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.preuve-meta .mono,
+.preuve-recu .mono {
+  overflow-wrap: anywhere;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.preuve-recu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+}
+
+@media (max-width: 680px) {
+  .preuve-item {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
 .f5-confirm svg {
   flex: 0 0 auto;
 }

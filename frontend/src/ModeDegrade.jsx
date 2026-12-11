@@ -14,7 +14,7 @@ import {
 
 const ETAPES = ["Demande", "Validation", "Preuve", "Session"];
 
-export default function ModeDegrade({ session }) {
+export default function ModeDegrade({ session, onSession }) {
   const [demandeurId, setDemandeurId] = useState("");
   const [motif, setMotif] = useState("Capteur biométrique hors service");
   const [demande, setDemande] = useState(null);
@@ -145,7 +145,9 @@ export default function ModeDegrade({ session }) {
       });
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Accès refusé.");
-      setSessionDegradee({ ...corps, charge: decoderChargeJwt(corps.jeton) });
+      const sessionLimitee = { ...corps, charge: decoderChargeJwt(corps.jeton) };
+      setSessionDegradee(sessionLimitee);
+      onSession?.(sessionLimitee);
       setNonce("");
     } catch (error) {
       setErreur(error.message);

@@ -22,7 +22,7 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
     # F3 demande de contrôler le type et la taille avant le stockage.
     if fichier.content_type not in TYPES_AUTORISES:
         raise FichierPreuveError("Type de fichier non autorisé")
-    contenu = await fichier.read()
+    contenu = await fichier.read(MAX_TAILLE_PREUVE + 1)
     if not contenu:
         raise FichierPreuveError("Le fichier est vide")
     if len(contenu) > MAX_TAILLE_PREUVE:

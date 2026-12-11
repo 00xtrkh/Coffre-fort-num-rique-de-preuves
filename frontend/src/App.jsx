@@ -5,12 +5,14 @@ import Enrolement from "./Enrolement.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
 import OperationsPreuves from "./OperationsPreuves.jsx";
 import AuditVerification from "./AuditVerification.jsx";
+import Preuves from "./Preuves.jsx";
 import { Icon } from "./Ui.jsx";
 
 const PAGES = [
   { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
   { id: "enrolement", titre: "Enrôlement", icone: "user" },
   { id: "degrade", titre: "Mode dégradé", icone: "key" },
+  { id: "preuves", titre: "Preuves", icone: "shield" },
   { id: "f5", titre: "Transfert & export", icone: "download" },
 ];
 
@@ -103,7 +105,9 @@ export default function App() {
           ) : onglet === "enrolement" ? (
             <Enrolement session={session} />
           ) : onglet === "degrade" ? (
-            <ModeDegrade session={session} />
+            <ModeDegrade session={session} onSession={setSession} />
+          ) : onglet === "preuves" ? (
+            <Preuves session={session} />
           ) : onglet === "audit" && auditeur ? (
             <AuditVerification session={session} />
           ) : (

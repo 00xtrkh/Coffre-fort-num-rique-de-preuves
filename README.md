@@ -77,6 +77,14 @@ npm run dev
 
 Ouvrez [http://localhost:5173](http://localhost:5173) : Vite redirige `/auth`, `/health` et `/preuves` vers `http://127.0.0.1:8000`.
 
+## Dépôt et consultation des preuves (F3/F4)
+
+Après connexion biométrique, ouvrez l’onglet **Preuves**. Un agent `DEPOSANT` en portée `COMPLETE` peut déposer un ou plusieurs fichiers ou sélectionner un dossier; chaque fichier est transmis séparément (25 Mio maximum). Les types acceptés sont `application/octet-stream`, PDF, JPEG, PNG et texte brut. Le reçu affiche le SHA-256 calculé au dépôt.
+
+Les rôles `DEPOSANT` et `ENQUETEUR` peuvent afficher la liste et consulter une preuve. Le serveur la déchiffre et compare son SHA-256 avant de la télécharger. Une différence bloque le téléchargement, inscrit `ALERTE_INTEGRITE` au journal et marque la preuve `SUSPECTE`. Une session F8 de portée `CONSULTATION` peut consulter, mais pas déposer.
+
+Les tests de ces parcours sont dans `backend/tests/test_preuves.py` et `frontend/test/preuvesApi.test.js`. Les limites de conservation et de valeur probante sont décrites dans [`docs/rapport_aya.md`](docs/rapport_aya.md).
+
 Avec Docker Compose, le service `frontend` est construit avec Vite puis servi par Nginx sur le port 5173, et proxifie les routes API vers le backend.
 
 ```bash

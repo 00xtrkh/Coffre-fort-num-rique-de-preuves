@@ -93,6 +93,37 @@ def test_depot_refuse_un_role_non_deposant() -> None:
     assert response.status_code == 403
 
 
+def test_depot_refuse_type_vide_et_fichier_trop_volumineux() -> None:
+    from app.stockage.depot import MAX_TAILLE_PREUVE
+
+    with TestClient(app) as client:
+        type_refuse = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("script.exe", b"not allowed", "application/x-msdownload")},
+        )
+        vide = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("vide.txt", b"", "text/plain")},
+        )
+        trop_volumineux = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={
+                "fichier": (
+                    "grand.bin",
+                    b"x" * (MAX_TAILLE_PREUVE + 1),
+                    "application/octet-stream",
+                )
+            },
+        )
+
+    assert type_refuse.status_code == 400
+    assert vide.status_code == 400
+    assert trop_volumineux.status_code == 400
+
+
 def test_depot_interdit_en_session_restreinte() -> None:
     with TestClient(app) as client:
         response = client.post(
@@ -103,6 +134,27 @@ def test_depot_interdit_en_session_restreinte() -> None:
 
     assert response.status_code == 403
     assert response.json()["detail"] == "Portée insuffisante"
+
+
+def test_liste_des_preuves_est_reservee_aux_roles_de_consultation() -> None:
+    contenu = b"preuve de la liste"
+    with TestClient(app) as client:
+        depot = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("liste.txt", contenu, "text/plain")},
+        )
+        liste = client.get("/preuves", headers=_entetes("ENQUETEUR"))
+        refusee = client.get("/preuves", headers=_entetes("AUDITEUR"))
+
+    assert depot.status_code == 201
+    assert liste.status_code == 200
+    entree = next(item for item in liste.json() if item["id"] == depot.json()["id"])
+    assert entree["nom_fichier"] == "liste.txt"
+    assert entree["statut"] == "INTEGRE"
+    assert entree["hash_sha256"] == hashlib.sha256(contenu).hexdigest()
+    assert "chemin_fichier_chiffre" not in entree
+    assert refusee.status_code == 403
 
 
 def test_depot_est_annule_si_le_journal_est_indisponible(monkeypatch) -> None:

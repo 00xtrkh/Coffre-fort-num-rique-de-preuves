@@ -14,6 +14,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./frontend/public/demo:/app/demo:ro
+      - proof_storage:/app/storage
       - insightface_models:/app/models/insightface
       - audit_anchors:/app/anchors
     depends_on:
@@ -53,6 +54,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      backend:
+        condition: service_healthy
 
   db:
     image: postgres:17.12-bookworm
@@ -73,5 +76,6 @@ services:
 
 volumes:
   postgres_data:
+  proof_storage:
   insightface_models:
   audit_anchors:

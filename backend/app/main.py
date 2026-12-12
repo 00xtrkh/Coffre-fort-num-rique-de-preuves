@@ -3,7 +3,6 @@ from fastapi import FastAPI
 from .api.agents import router as agents_router
 from .api.auth import router as auth_router
 from .api.auth_alternatif import router as auth_alternatif_router
-from .api.agents import router as agents_router
 from .api.audit import router as audit_router
 from .api.health import router as health_router
 from .api.operations_preuves import router as operations_preuves_router
@@ -23,7 +22,6 @@ app = FastAPI(
 app.include_router(health_router)
 app.include_router(agents_router)
 app.include_router(auth_router)
-app.include_router(agents_router)
 app.include_router(auth_alternatif_router)
 app.include_router(audit_router)
 app.include_router(preuves_router)

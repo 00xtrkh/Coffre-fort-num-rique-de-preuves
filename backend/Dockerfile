@@ -18,6 +18,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
 COPY app/ ./app/
 COPY tests/ ./tests/
 COPY scripts/ ./scripts/
+COPY evaluation/ ./evaluation/
 
 RUN mkdir -p /app/storage /app/anchors /app/models/insightface \
     && chown -R app:app /app/storage /app/anchors /app/models

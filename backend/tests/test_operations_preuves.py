@@ -47,7 +47,7 @@ def _agent(role_nom: str, *, statut: str = "ACTIF") -> dict[str, str]:
                 pseudonyme=pseudonyme,
                 role_id=role.id,
                 statut=statut,
-                cle_publique=b"test-public-key",
+                cle_publique=os.urandom(32),
             )
         )
         db.commit()

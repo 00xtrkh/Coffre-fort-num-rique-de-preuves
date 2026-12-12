@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..biometrie import empreinte, visage
@@ -194,6 +195,14 @@ async def enroler_agent(
         db.flush()
         journaliser(db, administrateur, "ENROLEMENT", agent.id, commit=False)
         db.commit()
+    except IntegrityError:
+        # Deux enrôlements simultanés avec le même pseudonyme ou la même clé :
+        # la contrainte unique de la base tranche, rien n'est créé.
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pseudonyme ou clé publique déjà enregistrés",
+        ) from None
     except Exception:
         db.rollback()
         raise

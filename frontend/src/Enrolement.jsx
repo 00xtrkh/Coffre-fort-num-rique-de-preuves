@@ -344,8 +344,11 @@ export default function Enrolement({ session }) {
               </dd>
             </dl>
             <Alert tone="warning" title="Graine Ed25519 : affichée une seule fois">
-              Remettez-la à l'agent de façon sûre. Elle n'est pas enregistrée par le
-              serveur et ne pourra pas être retrouvée.
+              Remettez-la à l'agent en main propre, sur ce poste : il la copie dans son
+              propre coffre (gestionnaire de mots de passe ou support chiffré). Ne l'envoyez
+              jamais par message et n'en gardez aucune copie : fermez cette page et videz le
+              presse-papiers. Elle n'est pas enregistrée par le serveur ; en cas de perte,
+              l'agent est révoqué puis ré-enrôlé avec une nouvelle clé.
             </Alert>
             <div className="row-between">
               <code className="jwt">{resultat.graine}</code>

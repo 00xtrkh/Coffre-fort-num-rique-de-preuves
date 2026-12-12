@@ -43,6 +43,18 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
 ```
 
+L'empreinte est comparée par SourceAFIS (bibliothèque Java). Installez Java 17 ou plus récent
+(par exemple Eclipse Temurin 21, en cochant « Set JAVA_HOME »), puis téléchargez les bibliothèques :
+
+```powershell
+Set-Location .\backend
+..\.venv\Scripts\python.exe scripts\installer_sourceafis.py
+Set-Location ..
+```
+
+Les 14 fichiers `.jar` sont placés dans `backend\lib\sourceafis\` (ignoré par Git). Détails : [`docs/sourceafis.md`](docs/sourceafis.md).
+Avec Docker, rien à faire : l'image installe Java et SourceAFIS.
+
 Pour démarrer le serveur en local, exécutez les commandes suivantes depuis la racine. L’appel à l’interpréteur de `.venv` permet d’utiliser l’environnement sans l’activer.
 
 ```powershell

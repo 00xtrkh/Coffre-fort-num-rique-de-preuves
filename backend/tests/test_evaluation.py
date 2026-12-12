@@ -115,3 +115,20 @@ def test_borne_superieure_regle_de_trois():
     # Avec des erreurs observées, la borne dépasse le taux observé.
     assert m.borne_superieure_95(10, 100) > 0.10
     assert m.borne_superieure_95(100, 100) == pytest.approx(1.0)
+
+
+def test_seuil_pour_frr_respecte_la_cible():
+    authentiques = [0.1, 0.3, 0.5, 0.7, 0.9, 0.95, 0.97, 0.98, 0.99, 1.0]
+    imposteurs = [0.0, 0.05, 0.2]
+    seuil = m.seuil_pour_frr(authentiques, imposteurs, 0.10)
+    _, frr = m.taux(authentiques, imposteurs, seuil)
+    assert frr <= 0.10
+    assert 0.1 < seuil < 0.3  # le plus haut possible : 0.1 est le seul authentique rejeté
+
+
+def test_regle_et_bloque_le_vrai_visage_avec_mauvaise_empreinte():
+    visage = [0.95, 0.95]
+    empreinte = [0.02, 0.60]  # 1er essai : empreinte d'un autre doigt
+    # Sans minima, les deux passent grâce au visage ; avec minima, seul le 2e passe.
+    assert m.taux_acceptation_et(visage, empreinte, 0.55, 0.40, 0.0, 0.0) == pytest.approx(1.0)
+    assert m.taux_acceptation_et(visage, empreinte, 0.55, 0.40, 0.70, 0.20) == pytest.approx(0.5)

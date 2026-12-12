@@ -150,6 +150,30 @@ def paires_fusion(res_v: dict, res_e: dict, chimeres: list, indices: list[int]):
     return (np.array(auth_v), np.array(auth_e), np.array(imp_v), np.array(imp_e))
 
 
+def paires_partielles(res_v: dict, res_e: dict, chimeres: list, indices: list[int]):
+    """Attaques partielles sur les sujets donnés :
+    - « vrai visage + empreinte d'un autre » : visage authentique de k, empreinte d'un autre doigt ;
+    - « faux visage + vraie empreinte » : visage d'une autre personne, empreinte authentique de k.
+    """
+    vrai_visage = ([], [])
+    vraie_empreinte = ([], [])
+    for i in indices:
+        pv, de = chimeres[i]
+        for j in indices:
+            if j == i:
+                continue
+            qv, fe = chimeres[j]
+            for a in res_v["authentiques"][pv]:
+                for b in res_e["imposteurs"][(de, fe)]:
+                    vrai_visage[0].append(a)
+                    vrai_visage[1].append(b)
+            for a in res_v["imposteurs"][(pv, qv)][:1]:
+                for b in res_e["authentiques"][de]:
+                    vraie_empreinte[0].append(a)
+                    vraie_empreinte[1].append(b)
+    return vrai_visage, vraie_empreinte
+
+
 # --------------------------------------------------------------------- sorties
 def ecrire_csv(chemin: Path, authentiques, imposteurs) -> None:
     with chemin.open("w", newline="", encoding="utf-8") as fichier:
@@ -230,6 +254,10 @@ def main(arguments=None) -> int:
                            help="captures d'empreinte utilisées pour le gabarit (F1 : 1 à 3)")
     analyseur.add_argument("--far-cible", type=float, default=0.01,
                            help="FAR maximal accepté pour choisir le seuil (0.01 = 1 %%)")
+    analyseur.add_argument("--far-visage", type=float, default=0.001,
+                           help="FAR maximal du visage seul pour AUTH_MIN_VISAGE (0.001 = 0,1 %%)")
+    analyseur.add_argument("--frr-empreinte", type=float, default=0.10,
+                           help="FRR maximal de l'empreinte seule pour AUTH_MIN_EMPREINTE (0.10 = 10 %%)")
     analyseur.add_argument("--cache-lfw", type=Path, default=Path("datasets/lfw"))
     analyseur.add_argument("--sortie", type=Path, default=DOSSIER_RESULTATS)
     args = analyseur.parse_args(arguments)
@@ -269,10 +297,41 @@ def main(arguments=None) -> int:
     poids_visage, eer_reglage = m.meilleur_poids(av, ae, iv, ie)
     seuil = m.seuil_pour_far(m.fusion(av, ae, poids_visage), m.fusion(iv, ie, poids_visage), args.far_cible)
 
+    # Règle « ET » (P1) : seuil minimal de chaque modalité, réglé sur les mêmes sujets.
+    # Visage : modalité fiable → seuil strict (FAR visage seul ≤ --far-visage).
+    # Empreinte : modalité faible → on limite les faux rejets (FRR empreinte ≤ --frr-empreinte).
+    rv_auth, rv_imp = aplatir(res_v, [chimeres[i][0] for i in reglage])
+    re_auth, re_imp = aplatir(res_e, [chimeres[i][1] for i in reglage])
+    # Un minimum ne doit jamais être plus strict que le point d'équilibre (EER) de sa
+    # modalité : sinon il rejetterait des vrais agents pour un gain de sécurité nul.
+    min_visage = min(m.seuil_pour_far(rv_auth, rv_imp, args.far_visage), m.eer(rv_auth, rv_imp)[1])
+    min_empreinte = min(m.seuil_pour_frr(re_auth, re_imp, args.frr_empreinte), m.eer(re_auth, re_imp)[1])
+
     # Test : mesures sur des sujets jamais vus pendant le réglage.
     tv, te, jv, je = paires_fusion(res_v, res_e, chimeres, test)
     fusion_auth, fusion_imp = m.fusion(tv, te, poids_visage), m.fusion(jv, je, poids_visage)
-    far_test, frr_test = m.taux(fusion_auth, fusion_imp, seuil)
+    # Décision complète de l'application (fusion ET minima par modalité).
+    def acceptes(v, e, avec_et=True):
+        return m.taux_acceptation_et(
+            v, e, poids_visage, seuil,
+            min_visage if avec_et else 0.0, min_empreinte if avec_et else 0.0,
+        )
+
+    far_test = acceptes(jv, je)
+    frr_test = 1.0 - acceptes(tv, te)
+    (pv_v, pv_e), (pe_v, pe_e) = paires_partielles(res_v, res_e, chimeres, test)
+    attaques = {
+        "vrai_visage_fausse_empreinte": {
+            "essais": len(pv_v),
+            "acceptes_sans_regle_et": acceptes(pv_v, pv_e, avec_et=False),
+            "acceptes_avec_regle_et": acceptes(pv_v, pv_e),
+        },
+        "faux_visage_vraie_empreinte": {
+            "essais": len(pe_v),
+            "acceptes_sans_regle_et": acceptes(pe_v, pe_e, avec_et=False),
+            "acceptes_avec_regle_et": acceptes(pe_v, pe_e),
+        },
+    }
     v_auth_test, v_imp_test = aplatir(res_v, [chimeres[i][0] for i in test])
     e_auth_test, e_imp_test = aplatir(res_e, [chimeres[i][1] for i in test])
     eer_v, seuil_eer_v = m.eer(v_auth_test, v_imp_test)
@@ -327,6 +386,13 @@ def main(arguments=None) -> int:
             "AUTH_SEUIL": round(seuil, 4),
             "AUTH_POIDS_VISAGE": round(poids_visage, 2),
             "AUTH_POIDS_EMPREINTE": round(1 - poids_visage, 2),
+            "AUTH_MIN_VISAGE": round(min_visage, 4),
+            "AUTH_MIN_EMPREINTE": round(min_empreinte, 4),
+        },
+        "regle_et": {
+            "far_visage_cible": args.far_visage,
+            "frr_empreinte_cible": args.frr_empreinte,
+            "attaques_partielles_test": attaques,
         },
         "test_au_seuil": {
             "far": far_test,
@@ -387,8 +453,20 @@ a été entraîné sur d'autres bases ; LFW est un jeu de test réputé facile p
 - Réglé sur les sujets de réglage pour un FAR ≤ {pct(args.far_cible)} (sécurité avant confort).
 - `AUTH_SEUIL={config['AUTH_SEUIL']}`, `AUTH_POIDS_VISAGE={config['AUTH_POIDS_VISAGE']}`,
   `AUTH_POIDS_EMPREINTE={config['AUTH_POIDS_EMPREINTE']}`.
+- Règle « ET » : `AUTH_MIN_VISAGE={config['AUTH_MIN_VISAGE']}` (FAR visage seul ≤ {pct(args.far_visage)}),
+  `AUTH_MIN_EMPREINTE={config['AUTH_MIN_EMPREINTE']}` (FRR empreinte seule ≤ {pct(args.frr_empreinte)}).
 - Mesuré sur les sujets de test : **FAR = {pct(far_test)}**, **FRR = {pct(frr_test)}**
   (bornes à 95 % : FAR ≤ {pct(resultats['test_au_seuil']['far_max_95'])}, FRR ≤ {pct(resultats['test_au_seuil']['frr_max_95'])}).
+
+## Attaques partielles (sujets de test)
+
+Une seule des deux modalités est celle de l'agent : la fusion seule peut se laisser tromper
+par la modalité la plus forte ; la règle « ET » exige que les deux soient correctes.
+
+| Attaque | Essais | Acceptés sans règle « ET » | Acceptés avec règle « ET » |
+| --- | --- | --- | --- |
+| Vrai visage + empreinte d'un autre | {attaques['vrai_visage_fausse_empreinte']['essais']} | {pct(attaques['vrai_visage_fausse_empreinte']['acceptes_sans_regle_et'])} | **{pct(attaques['vrai_visage_fausse_empreinte']['acceptes_avec_regle_et'])}** |
+| Visage d'un autre + vraie empreinte | {attaques['faux_visage_vraie_empreinte']['essais']} | {pct(attaques['faux_visage_vraie_empreinte']['acceptes_sans_regle_et'])} | **{pct(attaques['faux_visage_vraie_empreinte']['acceptes_avec_regle_et'])}** |
 
 ## Figures
 
@@ -409,8 +487,12 @@ a été entraîné sur d'autres bases ; LFW est un jeu de test réputé facile p
     print(f"Tous sujets : EER visage {pct(bilan_v['eer'])} (FAR max 95 % {pct(bilan_v['far_max_95'])})"
           f" | EER empreinte {pct(bilan_e['eer'])}")
     print(f"Sujets de test : EER visage {pct(eer_v)} | empreinte {pct(eer_e)} | fusion {pct(eer_f)}")
-    print(f"Seuil retenu {config['AUTH_SEUIL']} (poids visage {config['AUTH_POIDS_VISAGE']})"
+    print(f"Seuil retenu {config['AUTH_SEUIL']} (poids visage {config['AUTH_POIDS_VISAGE']}),"
+          f" minima visage {config['AUTH_MIN_VISAGE']} / empreinte {config['AUTH_MIN_EMPREINTE']}"
           f" → test : FAR {pct(far_test)}, FRR {pct(frr_test)}")
+    a = attaques["vrai_visage_fausse_empreinte"]
+    print(f"Vrai visage + empreinte d'un autre : {pct(a['acceptes_sans_regle_et'])} acceptés sans règle ET"
+          f" → {pct(a['acceptes_avec_regle_et'])} avec règle ET")
     print(f"Résultats dans {args.sortie}")
     return 0
 

@@ -1,6 +1,6 @@
 # Résultats F9 — évaluation biométrique
 
-Généré le 2026-12-11T23:31:10 (graine 42).
+Généré le 2026-12-12T15:24:36 (graine 42).
 
 ## Données
 
@@ -41,8 +41,20 @@ a été entraîné sur d'autres bases ; LFW est un jeu de test réputé facile p
 - Réglé sur les sujets de réglage pour un FAR ≤ 1.00 % (sécurité avant confort).
 - `AUTH_SEUIL=0.3871`, `AUTH_POIDS_VISAGE=0.55`,
   `AUTH_POIDS_EMPREINTE=0.45`.
-- Mesuré sur les sujets de test : **FAR = 0.00 %**, **FRR = 0.00 %**
-  (bornes à 95 % : FAR ≤ 0.67 %, FRR ≤ 2.61 %).
+- Règle « ET » : `AUTH_MIN_VISAGE=0.6683` (FAR visage seul ≤ 0.10 %),
+  `AUTH_MIN_EMPREINTE=0.0625` (FRR empreinte seule ≤ 10.00 %).
+- Mesuré sur les sujets de test : **FAR = 0.00 %**, **FRR = 10.43 %**
+  (bornes à 95 % : FAR ≤ 0.67 %, FRR ≤ 17.36 %).
+
+## Attaques partielles (sujets de test)
+
+Une seule des deux modalités est celle de l'agent : la fusion seule peut se laisser tromper
+par la modalité la plus forte ; la règle « ET » exige que les deux soient correctes.
+
+| Attaque | Essais | Acceptés sans règle « ET » | Acceptés avec règle « ET » |
+| --- | --- | --- | --- |
+| Vrai visage + empreinte d'un autre | 1035 | 100.00 % | **70.82 %** |
+| Visage d'un autre + vraie empreinte | 450 | 22.00 % | **0.00 %** |
 
 ## Figures
 

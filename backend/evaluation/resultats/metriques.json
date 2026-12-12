@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-11T23:31:10",
+  "date": "2026-12-12T15:24:36",
   "graine": 42,
   "donnees": {
     "visage": {
@@ -77,12 +77,30 @@
   "configuration": {
     "AUTH_SEUIL": 0.3871,
     "AUTH_POIDS_VISAGE": 0.55,
-    "AUTH_POIDS_EMPREINTE": 0.45
+    "AUTH_POIDS_EMPREINTE": 0.45,
+    "AUTH_MIN_VISAGE": 0.6683,
+    "AUTH_MIN_EMPREINTE": 0.0625
+  },
+  "regle_et": {
+    "far_visage_cible": 0.001,
+    "frr_empreinte_cible": 0.1,
+    "attaques_partielles_test": {
+      "vrai_visage_fausse_empreinte": {
+        "essais": 1035,
+        "acceptes_sans_regle_et": 1.0,
+        "acceptes_avec_regle_et": 0.7082125603864734
+      },
+      "faux_visage_vraie_empreinte": {
+        "essais": 450,
+        "acceptes_sans_regle_et": 0.22,
+        "acceptes_avec_regle_et": 0.0
+      }
+    }
   },
   "test_au_seuil": {
     "far": 0.0,
-    "frr": 0.0,
+    "frr": 0.10434782608695647,
     "far_max_95": 0.006666666666666667,
-    "frr_max_95": 0.02608695652173913
+    "frr_max_95": 0.1735704324546989
   }
 }

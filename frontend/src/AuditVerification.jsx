@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { verifierJournal } from "./auditApi.js";
+import AuditHistorique from "./AuditHistorique.jsx";
+import { listerEntreesAudit, verifierJournal } from "./auditApi.js";
+import { dateAuditLocale } from "./auditPresentation.js";
 import { Alert, Badge, Button, Card, Icon } from "./Ui.jsx";
 
+const LIMITE_HISTORIQUE = 25;
+
 function DateLocale({ valeur }) {
-  return valeur ? new Date(valeur).toLocaleString() : "—";
+  return valeur ? <time dateTime={valeur}>{dateAuditLocale(valeur)}</time> : "—";
 }
 
 function Hash({ valeur }) {
@@ -13,23 +17,48 @@ function Hash({ valeur }) {
 
 export default function AuditVerification({ session }) {
   const [resultat, setResultat] = useState(null);
-  const [erreur, setErreur] = useState("");
-  const [chargement, setChargement] = useState(false);
+  const [erreurVerification, setErreurVerification] = useState("");
+  const [chargementVerification, setChargementVerification] = useState(false);
+  const [page, setPage] = useState({ entrees: [], total: 0, limit: LIMITE_HISTORIQUE, offset: 0 });
+  const [erreurHistorique, setErreurHistorique] = useState("");
+  const [chargementHistorique, setChargementHistorique] = useState(false);
+  const offsetActuel = useRef(0);
 
-  const charger = useCallback(async () => {
-    setChargement(true);
-    setErreur("");
+  const chargerHistorique = useCallback(async (offset = offsetActuel.current) => {
+    offsetActuel.current = offset;
+    setChargementHistorique(true);
+    setErreurHistorique("");
     try {
-      setResultat(await verifierJournal(session));
+      const pageRecue = await listerEntreesAudit(
+        session,
+        { limit: LIMITE_HISTORIQUE, offset },
+      );
+      setPage(pageRecue);
+      offsetActuel.current = pageRecue.offset;
     } catch (cause) {
-      setErreur(cause.message || "Service de vérification indisponible.");
+      setErreurHistorique(cause.message || "Impossible de charger l’historique du journal.");
     } finally {
-      setChargement(false);
+      setChargementHistorique(false);
     }
   }, [session]);
 
+  const charger = useCallback(async () => {
+    setChargementVerification(true);
+    setErreurVerification("");
+    setResultat(null);
+    try {
+      setResultat(await verifierJournal(session));
+    } catch (cause) {
+      setErreurVerification(cause.message || "Service de vérification indisponible.");
+    } finally {
+      setChargementVerification(false);
+      // La vérification et la consultation de l'historique restent deux lectures distinctes.
+      await chargerHistorique(offsetActuel.current);
+    }
+  }, [session, chargerHistorique]);
+
   useEffect(() => {
-    charger();
+    void charger();
   }, [charger]);
 
   const ancrage = resultat?.dernier_ancrage;
@@ -40,17 +69,23 @@ export default function AuditVerification({ session }) {
       <div className="page-heading">
         <div>
           <p className="eyebrow">Traçabilité et intégrité</p>
-          <h1>Vérification du journal d’audit</h1>
+          <h1>Journal d’audit</h1>
           <p className="muted">
-            Contrôle de la chaîne SHA-256, des signatures Ed25519 et des points d’ancrage.
+            Consultez les événements persistés et vérifiez séparément la chaîne SHA-256,
+            les signatures Ed25519 et les points d’ancrage.
           </p>
         </div>
-        <Button icon="refresh" onClick={charger} disabled={chargement}>
-          {chargement ? "Vérification…" : "Vérifier maintenant"}
+        <Button icon="shield" onClick={charger} disabled={chargementVerification}>
+          {chargementVerification ? "Vérification…" : "Vérifier maintenant"}
         </Button>
       </div>
 
-      {erreur && <Alert tone="danger" title="Vérification indisponible">{erreur}</Alert>}
+      {erreurVerification && (
+        <Alert tone="danger" title="Vérification indisponible">{erreurVerification}</Alert>
+      )}
+      {chargementVerification && !resultat && !erreurVerification && (
+        <p className="f6-loading" role="status">Vérification cryptographique en cours…</p>
+      )}
       {resultat && (
         <>
           <Alert
@@ -103,7 +138,7 @@ export default function AuditVerification({ session }) {
             )}
           </Card>
 
-          {resultat.erreur && !erreur && (
+          {resultat.erreur && (
             <Card title="Détail de l’anomalie" icon="alert">
               <Alert tone="danger">{resultat.erreur}</Alert>
               {resultat.type_anomalie && <p className="f6-anomaly-code">{resultat.type_anomalie}</p>}
@@ -114,6 +149,14 @@ export default function AuditVerification({ session }) {
           </p>
         </>
       )}
+
+      <AuditHistorique
+        page={page}
+        erreur={erreurHistorique}
+        chargement={chargementHistorique}
+        onActualiser={() => void chargerHistorique(offsetActuel.current)}
+        onPageChange={(offset) => void chargerHistorique(offset)}
+      />
     </div>
   );
 }

@@ -1,19 +1,19 @@
 """Consultation réservée de l'état de vérification du journal."""
 
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..securite.jetons import PORTEE_COMPLETE
 from ..securite.rbac import exiger_role
-from ..stockage.database import Agent, get_db
+from ..stockage.database import JournalAudit, get_db
 from ..stockage.ancrage import AncrageFichier
 from ..stockage.audit_service import verifier_audit_complet
-from ..stockage.journal_service import journaliser
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -40,51 +40,79 @@ class ReponseVerification(BaseModel):
     dernier_ancrage: ReponseAncrage
 
 
-@router.get("/verification", response_model=ReponseVerification)
-def verifier(
+class ReponseEntreeAudit(BaseModel):
+    id: int
+    horodatage: datetime
+    action: str
+    agent_id: str | None
+    ressource_id: str | None
+
+
+class ReponsePageAudit(BaseModel):
+    entrees: list[ReponseEntreeAudit]
+    total: int
+    limit: int
+    offset: int
+
+
+@router.get("/entrees", response_model=ReponsePageAudit)
+def consulter_entrees(
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[
         dict,
         Depends(exiger_role("ADMINISTRATEUR", "AUDITEUR", portees=(PORTEE_COMPLETE,))),
     ],
-) -> ReponseVerification:
-    """Vérifie chaîne et ancrages, puis journalise la vérification terminée.
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ReponsePageAudit:
+    """Retourne une page en lecture seule avec les champs nécessaires à l'audit.
 
-    L'événement AUDIT_VERIFICATION est volontairement écrit après le contrôle.
-    Il n'altère donc pas le résultat courant et sera inclus dans la vérification
-    suivante.
+    Les hashes, signatures, identifiants de clé et données de preuve ne sont
+    pas exposés par cette route.
     """
-    agent = db.get(Agent, claims.get("sub"))
-    if (
-        agent is None
-        or agent.statut != "ACTIF"
-        or agent.role is None
-        or agent.role.nom not in ("ADMINISTRATEUR", "AUDITEUR")
-        or claims.get("role") != agent.role.nom
-        or (
-            agent.date_fin_habilitation is not None
-            and agent.date_fin_habilitation < date.today()
+    total = db.scalar(select(func.count()).select_from(JournalAudit)) or 0
+    lignes = db.execute(
+        select(
+            JournalAudit.id,
+            JournalAudit.horodatage,
+            JournalAudit.action,
+            JournalAudit.agent_id,
+            JournalAudit.ressource_id,
         )
-    ):
-        raise HTTPException(status_code=403, detail="Agent auditeur inactif ou non autorisé")
+        .order_by(JournalAudit.id.asc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return ReponsePageAudit(
+        entrees=[
+            ReponseEntreeAudit(
+                id=id_entree,
+                horodatage=horodatage,
+                action=action,
+                agent_id=agent_id,
+                ressource_id=ressource_id,
+            )
+            for id_entree, horodatage, action, agent_id, ressource_id in lignes
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/verification", response_model=ReponseVerification)
+def verifier(
+    db: Annotated[Session, Depends(get_db)],
+    _claims: Annotated[
+        dict,
+        Depends(exiger_role("ADMINISTRATEUR", "AUDITEUR", portees=(PORTEE_COMPLETE,))),
+    ],
+) -> ReponseVerification:
+    """Vérifie la chaîne et les ancrages sans écrire dans le journal."""
     try:
         resultat = verifier_audit_complet(db, AncrageFichier())
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=503, detail="Vérification indisponible") from exc
-    try:
-        journaliser(
-            db,
-            agent,
-            "AUDIT_VERIFICATION",
-            "VALIDE" if resultat.valide else "INVALIDE",
-            commit=False,
-        )
-        db.commit()
-    except Exception as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=503, detail="Journalisation de la vérification indisponible"
-        ) from exc
     return ReponseVerification(
         valide=resultat.valide,
         entrees_verifiees=resultat.entrees_verifiees,

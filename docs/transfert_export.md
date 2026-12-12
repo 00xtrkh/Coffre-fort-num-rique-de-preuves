@@ -4,8 +4,9 @@ F5 ajoute un cycle demande → décision par un second agent → exécution. La 
 
 ## Acteurs et autorisations
 
-- Les agents actifs `DEPOSANT` et `ENQUETEUR`, avec une portée JWT `COMPLETE`, peuvent demander et exécuter une opération sur une preuve dont ils sont le détenteur actuel.
-- Les agents actifs `AUDITEUR` et `ADMINISTRATEUR`, avec une portée `COMPLETE`, peuvent consulter les demandes en attente, les approuver ou les refuser.
+- Seuls les agents actifs `ENQUETEUR`, avec une portée JWT `COMPLETE`, peuvent créer une demande de transfert ou d'export. Les agents actifs `DEPOSANT` et `ENQUETEUR` peuvent exécuter leurs demandes approuvées s'ils sont toujours détenteurs de la preuve.
+- Les agents actifs `DEPOSANT` et `ENQUETEUR`, avec une portée `COMPLETE`, peuvent consulter la file des demandes en attente, les approuver ou les refuser. L'auto-approbation reste interdite.
+- `AUDITEUR` et `ADMINISTRATEUR` conservent les droits de consultation globale existants, mais ne peuvent ni créer, ni approuver, ni refuser une demande F5.
 - L'approbateur est distinct du demandeur. Le rôle présent dans le JWT est recoupé avec le rôle et le statut actuels de l'agent en base.
 - Le destinataire d'un transfert doit être un autre agent actif autorisé. Ces routes refusent les jetons `CONSULTATION` de F8.
 - La réponse de détail ne renvoie ni chemin de stockage, ni clé enveloppée, ni IV.
@@ -17,11 +18,13 @@ Les statuts sont `EN_ATTENTE`, `APPROUVEE`, `REFUSEE`, `EXECUTEE`, `EXPIREE` et 
 
 1. Le demandeur fournit une preuve, un motif et, pour un transfert, un destinataire. Son identité vient du JWT.
 2. Une demande reste `EN_ATTENTE`; aucun transfert ni export n'est encore possible.
-3. Un autre auditeur ou administrateur approuve ou refuse. Le motif du refus est obligatoire.
+3. Un autre déposant ou enquêteur approuve ou refuse. Le motif du refus est obligatoire.
 4. Après approbation, le demandeur déclenche séparément l'exécution. La demande est mise à jour par une condition SQL sur son statut courant, ce qui empêche une seconde décision ou exécution.
 5. Une demande expire après `F5_DEMANDE_TTL_SECONDES` (24 heures par défaut, bornes 60 secondes à 7 jours). Une expiration constatée est persistée et journalisée.
 
-Pour un transfert, l'exécution revérifie la preuve, son statut, la qualité active du destinataire et le fait que le détenteur soit toujours le demandeur. La modification du détenteur est conditionnelle et ne déplace pas le fichier chiffré.
+Pour un transfert, l'exécution revérifie la preuve, son statut, la qualité active du destinataire et le fait que le détenteur soit toujours le demandeur. Elle déchiffre le fichier chiffré réellement stocké et compare son SHA-256 au hash valide enregistré lors du dépôt. Un hash de référence absent ou invalide, un fichier absent/illisible ou un contenu différent bloque le transfert : la preuve devient `SUSPECTE`, la demande passe à `ECHEC` et le hash initial n'est jamais remplacé. La modification du détenteur est conditionnelle et ne déplace ni ne renvoie le fichier chiffré : F5 transfère la référence de garde en base.
+
+Cette vérification est ponctuelle et ne rend pas le stockage immuable. Elle est faite après les `UPDATE` conditionnels encore non commités et juste avant les écritures F6 et le commit; ces changements restent invisibles aux autres transactions jusque-là. Le fichier est toutefois lu depuis le système de fichiers, sans transaction commune ni verrou coordonné avec tous les processus qui pourraient écrire dans le stockage. Un processus disposant d'un droit d'écriture peut donc encore modifier le fichier entre sa lecture et le commit SQL : la demande pourrait alors être marquée `EXECUTEE` alors que le fichier référencé a changé. La prochaine consultation F4 recalculera le SHA-256, refusera le contenu et signalera la preuve comme suspecte, mais ne peut pas annuler le transfert déjà journalisé. Éliminer cette fenêtre exige de faire évoluer le stockage vers des versions immuables ou une capture instantanée avec bascule atomique de référence et gestion des anciennes versions; le stockage actuel ne fournit pas ces mécanismes.
 
 Pour un export, le backend réutilise `consulter_preuve()` et la vérification SHA-256 existante. Il construit en mémoire un ZIP avec `preuve/<nom>` et `rapport_integrite.json`, puis le retourne en téléchargement (`no-store`). Le ZIP contient l'identifiant de la preuve, les SHA-256 attendu et vérifié et l'heure de vérification. Aucun fichier temporaire ni copie en clair n'est conservé sur le serveur. La limite d'entrée existante est de 25 MiB; l'archive et le contenu déchiffré sont gardés en mémoire pendant la requête.
 
@@ -36,13 +39,13 @@ Toutes les routes ci-dessous exigent un Bearer JWT de portée `COMPLETE`.
 | `GET` | `/operations-preuves/tableau-de-bord` | Résumé des demandes visibles |
 | `GET` | `/operations-preuves/preuves` | Preuves intégrées détenues par le demandeur |
 | `GET` | `/operations-preuves/destinataires` | Agents actifs éligibles au transfert |
-| `POST` | `/operations-preuves/transferts` | Demande de transfert (`preuve_id`, `destinataire_id`, `motif`) |
-| `POST` | `/operations-preuves/exports` | Demande d'export (`preuve_id`, `motif`) |
-| `GET` | `/operations-preuves/demandes` | Historique du demandeur/destinataire; vue globale pour validateurs |
-| `GET` | `/operations-preuves/demandes/en-attente` | File d'approbation des validateurs |
+| `POST` | `/operations-preuves/transferts` | Demande de transfert par `ENQUETEUR` (`preuve_id`, `destinataire_id`, `motif`) |
+| `POST` | `/operations-preuves/exports` | Demande d'export par `ENQUETEUR` (`preuve_id`, `motif`) |
+| `GET` | `/operations-preuves/demandes` | Historique pour les agents concernés; vue globale en lecture seule pour auditeurs/administrateurs |
+| `GET` | `/operations-preuves/demandes/en-attente` | File consultable par les déposants/enquêteurs décideurs et par les auditeurs/administrateurs en lecture seule |
 | `GET` | `/operations-preuves/demandes/{id}` | Détail dans le périmètre de l'agent |
-| `POST` | `/operations-preuves/demandes/{id}/approbation` | Approbation par un validateur distinct |
-| `POST` | `/operations-preuves/demandes/{id}/refus` | Refus avec `{ "motif_refus": "..." }` |
+| `POST` | `/operations-preuves/demandes/{id}/approbation` | Approbation par un `DEPOSANT` ou `ENQUETEUR` distinct du demandeur |
+| `POST` | `/operations-preuves/demandes/{id}/refus` | Refus par un `DEPOSANT` ou `ENQUETEUR` distinct du demandeur, avec `{ "motif_refus": "..." }` |
 | `POST` | `/operations-preuves/demandes/{id}/executer-transfert` | Exécution par le demandeur |
 | `POST` | `/operations-preuves/demandes/{id}/executer-export` | Exécution et téléchargement ZIP par le demandeur |
 
@@ -50,7 +53,7 @@ Les corps d'entrée rejettent les champs supplémentaires, dont un éventuel `de
 
 ## Persistance et audit
 
-F5 réutilise la table `demande_validation` déjà employée par le modèle F3/F4 d'Aya. Les colonnes cœur `id`, `preuve_id`, `demandeur_id`, `validateur_id`, `destinataire_id`, `type_demande`, `statut` et `date_demande` sont conservées. F5 ajoute `motif`, `motif_refus`, `motif_echec`, `expire_a`, `date_approbation` et `date_execution`. Le journal partagé reçoit notamment `DEMANDE_TRANSFERT`, `DEMANDE_EXPORT`, `APPROBATION_TRANSFERT`, `APPROBATION_EXPORT`, `REFUS_TRANSFERT`, `REFUS_EXPORT`, `TRANSFERT_EXECUTE`, `EXPORT_EXECUTE`, `ECHEC_TRANSFERT`, `ECHEC_EXPORT`, `ECHEC_INTEGRITE_EXPORT` et `DEMANDE_EXPIREE`.
+F5 réutilise la table `demande_validation` déjà employée par le modèle F3/F4 d'Aya. Les colonnes cœur `id`, `preuve_id`, `demandeur_id`, `validateur_id`, `destinataire_id`, `type_demande`, `statut` et `date_demande` sont conservées. F5 ajoute `motif`, `motif_refus`, `motif_echec`, `expire_a`, `date_approbation` et `date_execution`. Le journal partagé reçoit notamment `DEMANDE_TRANSFERT`, `DEMANDE_EXPORT`, `APPROBATION_TRANSFERT`, `APPROBATION_EXPORT`, `REFUS_TRANSFERT`, `REFUS_EXPORT`, `INTEGRITE_TRANSFERT_OK`, `ALERTE_INTEGRITE_TRANSFERT`, `ECHEC_INTEGRITE_TRANSFERT`, `TRANSFERT_EXECUTE`, `EXPORT_EXECUTE`, `ECHEC_TRANSFERT`, `ECHEC_EXPORT`, `ECHEC_INTEGRITE_EXPORT` et `DEMANDE_EXPIREE`. Pour les événements d'intégrité F5, la chaîne associe l'alerte à l'identifiant de preuve et le résultat de l'opération à l'identifiant de demande; le motif non sensible est conservé dans `demande_validation.motif_echec`, relié à cette preuve par `preuve_id`. Ces écritures partagent la même transaction que le statut de preuve et de demande.
 
 Sur PostgreSQL, les ajouts au journal prennent un verrou transactionnel advisory commun avant de lire la tête de chaîne. La mise à jour conditionnelle des lignes de demande et de preuve protège aussi contre les doubles décisions ou exécutions concurrentes. SQLite est utilisé pour les tests et le développement local; ces tests ne remplacent pas une validation sous PostgreSQL.
 

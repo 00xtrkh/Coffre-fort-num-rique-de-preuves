@@ -14,8 +14,10 @@ from ..securite.jetons import PORTEE_COMPLETE
 from ..securite.rbac import exiger_role
 from ..stockage.database import Agent, DemandeValidation, Preuve, get_db
 from ..stockage.operations_preuves import (
+    ROLES_DEMANDE,
+    ROLES_DECISION,
     ROLES_OPERATION,
-    ROLES_VALIDATION,
+    ROLES_CONSULTATION_GLOBALE,
     agent_autorise,
     creer_demande,
     demande_visible,
@@ -101,11 +103,11 @@ def _acteur(db: Session, claims: dict, roles: tuple[str, ...]) -> Agent:
 @router.get("/tableau-de-bord")
 def tableau_de_bord(
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE, portees=_SESSION_COMPLETE))],
 ) -> dict[str, int]:
-    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_VALIDATION))
+    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE))
     requete = select(DemandeValidation.statut, func.count()).group_by(DemandeValidation.statut)
-    if acteur.role.nom not in ROLES_VALIDATION:
+    if acteur.role.nom not in ROLES_CONSULTATION_GLOBALE:
         requete = requete.where(
             or_(
                 DemandeValidation.demandeur_id == acteur.id,
@@ -164,9 +166,9 @@ def destinataires(
 def demander_transfert(
     entree: DemandeTransfert,
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_DEMANDE, portees=_SESSION_COMPLETE))],
 ) -> dict:
-    acteur = _acteur(db, claims, ROLES_OPERATION)
+    acteur = _acteur(db, claims, ROLES_DEMANDE)
     demande = creer_demande(
         db,
         acteur,
@@ -182,9 +184,9 @@ def demander_transfert(
 def demander_export(
     entree: DemandeExport,
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_DEMANDE, portees=_SESSION_COMPLETE))],
 ) -> dict:
-    acteur = _acteur(db, claims, ROLES_OPERATION)
+    acteur = _acteur(db, claims, ROLES_DEMANDE)
     demande = creer_demande(
         db,
         acteur,
@@ -198,18 +200,18 @@ def demander_export(
 @router.get("/demandes", response_model=list[ReponseDemande])
 def historique(
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE, portees=_SESSION_COMPLETE))],
 ) -> list[dict]:
-    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_VALIDATION))
+    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE))
     return [vue_demande(db, demande) for demande in demandes_visibles(db, acteur)]
 
 
 @router.get("/demandes/en-attente", response_model=list[ReponseDemande])
 def demandes_en_attente(
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_CONSULTATION_GLOBALE, *ROLES_DECISION, portees=_SESSION_COMPLETE))],
 ) -> list[dict]:
-    _acteur(db, claims, ROLES_VALIDATION)
+    _acteur(db, claims, (*ROLES_CONSULTATION_GLOBALE, *ROLES_DECISION))
     demandes = db.scalars(
         select(DemandeValidation)
         .where(DemandeValidation.statut == "EN_ATTENTE")
@@ -222,9 +224,9 @@ def demandes_en_attente(
 def detail_demande(
     demande_id: str,
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE, portees=_SESSION_COMPLETE))],
 ) -> dict:
-    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_VALIDATION))
+    acteur = _acteur(db, claims, (*ROLES_OPERATION, *ROLES_CONSULTATION_GLOBALE))
     return vue_demande(db, demande_visible(db, acteur, demande_id))
 
 
@@ -232,9 +234,9 @@ def detail_demande(
 def approuver(
     demande_id: str,
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_DECISION, portees=_SESSION_COMPLETE))],
 ) -> dict:
-    acteur = _acteur(db, claims, ROLES_VALIDATION)
+    acteur = _acteur(db, claims, ROLES_DECISION)
     return vue_demande(db, valider_demande(db, acteur, demande_id, approuver=True))
 
 
@@ -243,9 +245,9 @@ def refuser(
     demande_id: str,
     entree: MotifRefus,
     db: Annotated[Session, Depends(get_db)],
-    claims: Annotated[dict, Depends(exiger_role(*ROLES_VALIDATION, portees=_SESSION_COMPLETE))],
+    claims: Annotated[dict, Depends(exiger_role(*ROLES_DECISION, portees=_SESSION_COMPLETE))],
 ) -> dict:
-    acteur = _acteur(db, claims, ROLES_VALIDATION)
+    acteur = _acteur(db, claims, ROLES_DECISION)
     return vue_demande(
         db,
         valider_demande(db, acteur, demande_id, approuver=False, motif_refus=entree.motif_refus),

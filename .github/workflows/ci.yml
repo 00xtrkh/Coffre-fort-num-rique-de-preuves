@@ -58,8 +58,6 @@ jobs:
         working-directory: backend
 
       - name: Run pytest
-        env:
-          EXIGER_SOURCEAFIS: "1"
         run: python -m pytest -q
         working-directory: backend
 

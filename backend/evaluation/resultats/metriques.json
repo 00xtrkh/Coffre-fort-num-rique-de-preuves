@@ -14,8 +14,7 @@
       "doigts": 20,
       "images": 160,
       "fta": 0,
-      "fte": 0,
-      "moteur": "sourceafis"
+      "fte": 0
     },
     "sujets_chimeriques": 20,
     "sujets_reglage": 10,
@@ -76,7 +75,6 @@
     "far_cible": 0.01
   },
   "configuration": {
-    "EMPREINTE_MOTEUR": "sourceafis",
     "AUTH_SEUIL": 0.348,
     "AUTH_POIDS_VISAGE": 0.5,
     "AUTH_POIDS_EMPREINTE": 0.5,

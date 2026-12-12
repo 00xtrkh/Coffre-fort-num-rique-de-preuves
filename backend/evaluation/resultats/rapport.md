@@ -9,8 +9,6 @@ Généré le 2026-12-12T18:12:46 (graine 42).
 | Visage | LFW | 100 personnes | 400 | 87 | 2 |
 | Empreinte | FVC2002 (B) | 20 doigts | 160 | 0 | 0 |
 
-Moteur d'empreinte : **sourceafis** (`EMPREINTE_MOTEUR`).
-
 Enrôlement : 1 capture(s) de visage, 3 capture(s) d'empreinte
 (F1 accepte 1 à 3 captures par modalité). Les captures suivantes servent de tentatives.
 

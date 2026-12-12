@@ -12,7 +12,6 @@ Résultats écrits dans evaluation/resultats/ :
 """
 
 import argparse
-import os
 import csv
 import json
 import random
@@ -260,16 +259,8 @@ def main(arguments=None) -> int:
     analyseur.add_argument("--frr-empreinte", type=float, default=0.10,
                            help="FRR maximal de l'empreinte seule pour AUTH_MIN_EMPREINTE (0.10 = 10 %%)")
     analyseur.add_argument("--cache-lfw", type=Path, default=Path("datasets/lfw"))
-    analyseur.add_argument("--moteur-empreinte", choices=sorted(empreinte.MOTEURS),
-                           default=os.getenv("EMPREINTE_MOTEUR", "sourceafis"),
-                           help="moteur d'empreinte : sourceafis (P2) ou orb (version initiale)")
-    analyseur.add_argument("--sortie", type=Path, default=None,
-                           help="dossier des résultats (par défaut : resultats/<moteur>)")
+    analyseur.add_argument("--sortie", type=Path, default=DOSSIER_RESULTATS)
     args = analyseur.parse_args(arguments)
-    os.environ["EMPREINTE_MOTEUR"] = args.moteur_empreinte
-    if args.sortie is None:
-        args.sortie = DOSSIER_RESULTATS / args.moteur_empreinte
-    print(f"Moteur d'empreinte : {args.moteur_empreinte}")
 
     random.seed(GRAINE)
     np.random.seed(GRAINE)
@@ -376,7 +367,7 @@ def main(arguments=None) -> int:
             "visage": {"source": "LFW (scikit-learn)", "personnes": len(personnes), **stats_v,
                        "fte": res_v["fte"]},
             "empreinte": {"source": "FVC2002 jeux B", "doigts": len(doigts), **stats_e,
-                          "fte": res_e["fte"], "moteur": args.moteur_empreinte},
+                          "fte": res_e["fte"]},
             "sujets_chimeriques": n,
             "sujets_reglage": len(reglage),
             "sujets_test": len(test),
@@ -392,7 +383,6 @@ def main(arguments=None) -> int:
         "seuils_eer_test": {"visage": seuil_eer_v, "empreinte": seuil_eer_e},
         "reglage": {"poids_visage": poids_visage, "eer_fusion": eer_reglage, "far_cible": args.far_cible},
         "configuration": {
-            "EMPREINTE_MOTEUR": args.moteur_empreinte,
             "AUTH_SEUIL": round(seuil, 4),
             "AUTH_POIDS_VISAGE": round(poids_visage, 2),
             "AUTH_POIDS_EMPREINTE": round(1 - poids_visage, 2),
@@ -430,8 +420,6 @@ Généré le {resultats['date']} (graine {GRAINE}).
 | --- | --- | --- | --- | --- | --- |
 | Visage | LFW | {len(personnes)} personnes | {stats_v['images']} | {stats_v['fta']} | {res_v['fte']} |
 | Empreinte | FVC2002 (B) | {len(doigts)} doigts | {stats_e['images']} | {stats_e['fta']} | {res_e['fte']} |
-
-Moteur d'empreinte : **{args.moteur_empreinte}** (`EMPREINTE_MOTEUR`).
 
 Enrôlement : {args.enrolement_visage} capture(s) de visage, {args.enrolement_empreinte} capture(s) d'empreinte
 (F1 accepte 1 à 3 captures par modalité). Les captures suivantes servent de tentatives.

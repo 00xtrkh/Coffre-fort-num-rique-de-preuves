@@ -40,22 +40,12 @@ def pytest_configure() -> None:
     ):
         os.environ.pop(variable, None)
 
-    # P2 : moteur d'empreinte. SourceAFIS (Java) par défaut ; si Java ou les .jar sont
-    # absents sur ce poste, les tests passent sur l'ancien moteur ORB avec un avertissement.
-    # En CI, EXIGER_SOURCEAFIS=1 rend SourceAFIS obligatoire.
-    if "EMPREINTE_MOTEUR" not in os.environ:
-        from app.biometrie import empreinte_sourceafis
+    # L'empreinte est comparée par SourceAFIS (Java) : sans Java ou sans les .jar,
+    # on arrête tout de suite avec un message clair (voir docs/sourceafis.md).
+    from app.biometrie import empreinte
 
-        if empreinte_sourceafis.disponible():
-            os.environ["EMPREINTE_MOTEUR"] = "sourceafis"
-        elif os.getenv("EXIGER_SOURCEAFIS") == "1":
-            raise RuntimeError("SourceAFIS exigé (EXIGER_SOURCEAFIS=1) mais indisponible")
-        else:
-            import warnings
-
-            warnings.warn(
-                "SourceAFIS indisponible (Java ou backend/lib/sourceafis absent) : "
-                "tests exécutés avec le moteur d'empreinte ORB",
-                stacklevel=1,
-            )
-            os.environ["EMPREINTE_MOTEUR"] = "orb"
+    if not empreinte.disponible():
+        raise RuntimeError(
+            "SourceAFIS indisponible : installer Java 17+ puis lancer "
+            "« python scripts/installer_sourceafis.py » depuis backend/"
+        )

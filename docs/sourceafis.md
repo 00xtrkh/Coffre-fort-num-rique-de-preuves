@@ -1,33 +1,28 @@
-# P2 — Comparateur d'empreinte SourceAFIS (Nissrin, avec Aya)
+# Comparateur d'empreinte SourceAFIS (Nissrin, avec Aya)
 
-## Pourquoi
+## Principe
 
-L'évaluation F9 avec le premier comparateur (Gabor + ORB + RANSAC) donnait un EER
-empreinte d'environ 30 % sur FVC2002, et la règle « ET » (P1) laissait encore passer
-70 % des tentatives « vrai visage + empreinte d'un autre ». Le problème vient du
-comparateur : ORB cherche des coins génériques, pas les points propres aux empreintes.
+L'empreinte est comparée par **SourceAFIS**, une bibliothèque libre (Apache 2.0) de
+reconnaissance d'empreintes. Elle extrait les **minuties** de l'empreinte (terminaisons
+et bifurcations de crêtes), comme les systèmes AFIS utilisés par la police, puis compare
+deux ensembles de minuties en tenant compte des rotations et des déplacements du doigt.
 
-SourceAFIS compare des **minuties** (terminaisons et bifurcations de crêtes), comme les
-systèmes AFIS de la police. C'est une bibliothèque libre (Apache 2.0) écrite en Java ;
-on l'appelle depuis Python avec **JPype**.
+SourceAFIS est écrit en Java ; le backend l'appelle depuis Python avec **JPype**.
 
-## Organisation du code (`backend/app/biometrie/`)
+## Code (`backend/app/biometrie/empreinte.py`)
 
-| Fichier | Rôle |
+| Fonction | Rôle |
 | --- | --- |
-| `empreinte.py` | point d'entrée unique ; choisit le moteur avec `EMPREINTE_MOTEUR` |
-| `empreinte_sourceafis.py` | moteur SourceAFIS (par défaut) |
-| `empreinte_orb.py` | moteur initial, conservé pour la comparaison avant / après (F9) |
+| `controler_qualite(image)` | refuse une image sans contraste ou floue (`QualiteInsuffisante`) |
+| `extraire(image)` | gabarit de minuties d'une capture |
+| `creer_gabarit(images)` | gabarit d'enrôlement : un gabarit de minuties par capture (1 à 3 dans F1) |
+| `comparer_gabarit(gabarit, capture)` | meilleur score entre la capture et les captures d'enrôlement, dans [0, 1] |
+| `vers_octets` / `depuis_octets` | sérialisation du gabarit (en-tête `SAFIS1`) avant chiffrement |
 
-L'interface ne change pas (`extraire`, `creer_gabarit`, `comparer_gabarit`, `vers_octets`,
-`depuis_octets`) : F1, F2, F7 et F9 n'ont pas été modifiés.
-
-- Score : score SourceAFIS / 80, plafonné à 1. Pour SourceAFIS, 40 correspond à environ
-  0,01 % de fausses acceptations ; le seuil réel est fixé par F9.
-- Gabarit : un gabarit de minuties par capture d'enrôlement (1 à 3), meilleur score retenu.
-  Sérialisation : en-tête `SAFIS1`, puis chaque gabarit ; le tout est chiffré comme avant.
-- Un gabarit créé avec un moteur n'est jamais accepté par l'autre (score 0) :
-  **changer de moteur impose de ré-enrôler les empreintes**.
+- Score : score SourceAFIS / 80, plafonné à 1. Pour SourceAFIS, un score de 40 correspond
+  à environ 0,01 % de fausses acceptations ; le seuil réellement utilisé est fixé par F9.
+- La machine virtuelle Java est démarrée une seule fois, au premier appel.
+- Si Java ou les bibliothèques manquent, une erreur claire indique quoi installer.
 
 ## Installation
 
@@ -37,20 +32,18 @@ L'interface ne change pas (`extraire`, `creer_gabarit`, `comparer_gabarit`, `ver
    → 14 fichiers .jar dans `backend/lib/sourceafis/` (ignoré par Git), vérifiés par SHA-1.
    Autre dossier : variable `SOURCEAFIS_LIB`.
 
-Docker : le `Dockerfile` installe Java et les .jar dans `/opt/sourceafis`.
-CI : `actions/setup-java` + le même script ; `EXIGER_SOURCEAFIS=1` fait échouer les
-tests si SourceAFIS n'est pas disponible.
+Docker : le `Dockerfile` installe Java et les .jar dans `/opt/sourceafis`
+(`docker compose build backend` après une mise à jour).
+CI : `actions/setup-java` puis le même script.
 
-En local, si Java ou les .jar manquent, les tests passent sur le moteur ORB avec un
-avertissement (les tests propres à SourceAFIS sont ignorés).
+Sans SourceAFIS, les tests s'arrêtent dès le démarrage avec le message d'installation.
 
-## Évaluation avant / après
+## Évaluation
 
 ```bash
 cd backend
-python -m evaluation.evaluer --fvc datasets/fvc2002 --moteur-empreinte orb
-python -m evaluation.evaluer --fvc datasets/fvc2002 --moteur-empreinte sourceafis
+python -m evaluation.evaluer --fvc datasets/fvc2002
 ```
 
-Reporter ensuite les six valeurs de `evaluation/resultats/sourceafis/config_recommandee.env`
-dans `.env.example` (dont `EMPREINTE_MOTEUR=sourceafis`).
+Résultats et configuration recommandée : `backend/evaluation/resultats/`
+(voir `backend/evaluation/LISEZMOI.md`).

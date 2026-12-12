@@ -30,7 +30,7 @@ python -m evaluation.evaluer --fvc datasets/fvc2002
 ```
 
 Options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
-`--enrolement-empreinte 3`, `--far-cible 0.01`.
+`--enrolement-empreinte 3`, `--far-cible 0.01`, `--far-visage 0.001`, `--frr-empreinte 0.10`.
 
 ## Protocole
 
@@ -45,9 +45,14 @@ Options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
 4. **Sujets chimériques** pour la fusion : visage de la personne *k* + empreinte du doigt *k*.
 5. **Séparation réglage / test** (un sujet sur deux) : le poids de fusion et le seuil sont
    choisis sur les sujets de réglage, les taux sont mesurés sur les sujets de test.
-6. **Seuil orienté sécurité** : le plus petit seuil dont le FAR (réglage) reste sous la cible
+6. **Règle « ET »** (P1) : en plus du seuil de fusion, un score minimal par modalité.
+   `AUTH_MIN_VISAGE` : FAR du visage seul ≤ 0,1 % ; `AUTH_MIN_EMPREINTE` : FRR de l'empreinte
+   seule ≤ 10 % (modalité plus faible). Aucun minimum n'est plus strict que le point EER de
+   sa modalité. Le rapport mesure les **attaques partielles** (vrai visage + empreinte d'un
+   autre, et l'inverse), avec et sans la règle.
+7. **Seuil orienté sécurité** : le plus petit seuil dont le FAR (réglage) reste sous la cible
    (1 % par défaut). En contexte judiciaire, une fausse acceptation coûte plus cher qu'un refus.
-7. **Reproductible** : ordre de parcours trié, graine fixée (42).
+8. **Reproductible** : ordre de parcours trié, graine fixée (42).
 
 ## Résultats (`evaluation/resultats/`)
 
@@ -55,11 +60,11 @@ Options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
 | --- | --- |
 | `rapport.md` | synthèse prête pour le rapport (tableau EER visage / empreinte / fusion, seuil, FAR/FRR) |
 | `metriques.json` | toutes les valeurs mesurées |
-| `config_recommandee.env` | `AUTH_SEUIL`, `AUTH_POIDS_VISAGE`, `AUTH_POIDS_EMPREINTE` |
+| `config_recommandee.env` | `AUTH_SEUIL`, `AUTH_POIDS_VISAGE`, `AUTH_POIDS_EMPREINTE`, `AUTH_MIN_VISAGE`, `AUTH_MIN_EMPREINTE` |
 | `histogrammes.png`, `roc.png`, `det.png` | figures |
 | `scores_*.csv` | scores bruts (aucune donnée biométrique) |
 
-Après l'évaluation, reporter les trois valeurs de `config_recommandee.env` dans `.env.example`
+Après l'évaluation, reporter les cinq valeurs de `config_recommandee.env` dans `.env.example`
 (et dans son `.env`). Le test `tests/test_evaluation.py::test_seuil_mesure_est_le_seuil_utilise`
 vérifie que le seuil livré est bien celui qui a été mesuré.
 

@@ -11,7 +11,7 @@ from evaluation import metriques as m
 from evaluation.donnees import charger_fvc
 
 RACINE = Path(__file__).resolve().parents[2]
-RESULTATS = Path(__file__).resolve().parents[1] / "evaluation" / "resultats" / "metriques.json"
+DOSSIER_RESULTATS = Path(__file__).resolve().parents[1] / "evaluation" / "resultats"
 
 
 def test_far_frr_avec_seuil():
@@ -96,17 +96,23 @@ def test_chargement_fvc(tmp_path):
 
 
 def test_seuil_mesure_est_le_seuil_utilise():
-    """E2E F9 : la configuration livrée (.env.example) reprend le seuil mesuré."""
-    if not RESULTATS.exists():
-        pytest.skip("Évaluation pas encore lancée (evaluation/resultats/metriques.json absent)")
-    configuration = json.loads(RESULTATS.read_text(encoding="utf-8"))["configuration"]
+    """E2E F9 : la configuration livrée (.env.example) reprend les valeurs mesurées
+    pour le moteur d'empreinte qu'elle sélectionne."""
     env = {}
     for ligne in (RACINE / ".env.example").read_text(encoding="utf-8").splitlines():
         if "=" in ligne and not ligne.lstrip().startswith("#"):
             cle, valeur = ligne.split("=", 1)
             env[cle.strip()] = valeur.strip()
+    moteur = env.get("EMPREINTE_MOTEUR", "orb")
+    resultats = DOSSIER_RESULTATS / moteur / "metriques.json"
+    if not resultats.exists():
+        pytest.fail(f".env.example choisit le moteur {moteur} mais {resultats} n'existe pas : lancer F9")
+    configuration = json.loads(resultats.read_text(encoding="utf-8"))["configuration"]
     for cle, valeur in configuration.items():
-        assert float(env[cle]) == pytest.approx(float(valeur)), cle
+        if cle == "EMPREINTE_MOTEUR":
+            assert env[cle] == valeur
+        else:
+            assert float(env[cle]) == pytest.approx(float(valeur)), cle
 
 
 def test_borne_superieure_regle_de_trois():

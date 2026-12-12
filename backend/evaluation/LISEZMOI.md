@@ -29,7 +29,16 @@ pip install -r evaluation/requirements.txt
 python -m evaluation.evaluer --fvc datasets/fvc2002
 ```
 
-Options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
+Moteur d'empreinte : `--moteur-empreinte sourceafis` (par défaut, P2) ou `--moteur-empreinte orb`
+(version initiale). Les résultats vont dans `evaluation/resultats/<moteur>/`, ce qui permet
+le tableau avant / après :
+
+```bash
+python -m evaluation.evaluer --fvc datasets/fvc2002 --moteur-empreinte orb
+python -m evaluation.evaluer --fvc datasets/fvc2002 --moteur-empreinte sourceafis
+```
+
+Autres options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
 `--enrolement-empreinte 3`, `--far-cible 0.01`, `--far-visage 0.001`, `--frr-empreinte 0.10`.
 
 ## Protocole
@@ -54,17 +63,17 @@ Options : `--personnes 100`, `--images-par-personne 4`, `--enrolement-visage 1`,
    (1 % par défaut). En contexte judiciaire, une fausse acceptation coûte plus cher qu'un refus.
 8. **Reproductible** : ordre de parcours trié, graine fixée (42).
 
-## Résultats (`evaluation/resultats/`)
+## Résultats (`evaluation/resultats/<moteur>/`)
 
 | Fichier | Contenu |
 | --- | --- |
 | `rapport.md` | synthèse prête pour le rapport (tableau EER visage / empreinte / fusion, seuil, FAR/FRR) |
 | `metriques.json` | toutes les valeurs mesurées |
-| `config_recommandee.env` | `AUTH_SEUIL`, `AUTH_POIDS_VISAGE`, `AUTH_POIDS_EMPREINTE`, `AUTH_MIN_VISAGE`, `AUTH_MIN_EMPREINTE` |
+| `config_recommandee.env` | `EMPREINTE_MOTEUR`, `AUTH_SEUIL`, `AUTH_POIDS_VISAGE`, `AUTH_POIDS_EMPREINTE`, `AUTH_MIN_VISAGE`, `AUTH_MIN_EMPREINTE` |
 | `histogrammes.png`, `roc.png`, `det.png` | figures |
 | `scores_*.csv` | scores bruts (aucune donnée biométrique) |
 
-Après l'évaluation, reporter les cinq valeurs de `config_recommandee.env` dans `.env.example`
+Après l'évaluation, reporter les six valeurs de `config_recommandee.env` dans `.env.example`
 (et dans son `.env`). Le test `tests/test_evaluation.py::test_seuil_mesure_est_le_seuil_utilise`
 vérifie que le seuil livré est bien celui qui a été mesuré.
 

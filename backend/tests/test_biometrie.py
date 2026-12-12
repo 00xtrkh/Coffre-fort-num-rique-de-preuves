@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from app.biometrie import QualiteInsuffisante, charger_image, empreinte
+from app.biometrie import QualiteInsuffisante, charger_image, empreinte, empreinte_orb, empreinte_sourceafis
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -58,8 +58,26 @@ def test_image_png_chargee():
 
 
 # ---------------------------------------------------------------- empreinte
-def test_empreinte_meme_doigt_score_eleve_autre_doigt_score_faible():
-    doigt = empreinte_synthetique(1)
+besoin_sourceafis = pytest.mark.skipif(
+    not empreinte_sourceafis.disponible(), reason="SourceAFIS (Java + .jar) indisponible"
+)
+
+
+@pytest.fixture(params=["orb", pytest.param("sourceafis", marks=besoin_sourceafis)])
+def moteur(request, monkeypatch):
+    """Les tests communs tournent sur les deux moteurs d'empreinte."""
+    monkeypatch.setenv("EMPREINTE_MOTEUR", request.param)
+    return request.param
+
+
+def test_empreinte_meme_doigt_score_eleve_autre_doigt_score_faible(moteur):
+    # SourceAFIS cherche de vraies minuties : il lui faut une vraie empreinte
+    # (les motifs synthétiques suffisent pour ORB, qui compare des coins d'image).
+    if moteur == "sourceafis":
+        reelle = charger_image((FIXTURES / "empreinte_reelle.png").read_bytes())
+        doigt = cv2.cvtColor(reelle, cv2.COLOR_BGR2GRAY)
+    else:
+        doigt = empreinte_synthetique(1)
     gabarit = empreinte.creer_gabarit([doigt, nouvelle_capture(doigt, 10)])
     score_meme = empreinte.comparer_gabarit(gabarit, empreinte.extraire(nouvelle_capture(doigt, 20)))
     autre = nouvelle_capture(empreinte_synthetique(99), 30)
@@ -68,27 +86,56 @@ def test_empreinte_meme_doigt_score_eleve_autre_doigt_score_faible():
     assert score_meme - score_autre > 0.3
 
 
-def test_empreinte_sans_contraste_refusee():
+def test_empreinte_sans_contraste_refusee(moteur):
     with pytest.raises(QualiteInsuffisante):
         empreinte.extraire(np.full((380, 380), 255, np.uint8))
 
 
-def test_empreinte_floue_refusee():
+def test_empreinte_floue_refusee(moteur):
     with pytest.raises(QualiteInsuffisante):
         empreinte.extraire(cv2.GaussianBlur(empreinte_synthetique(2), (0, 0), 8))
 
 
-def test_petite_empreinte_agrandie():
+def test_petite_empreinte_agrandie_orb():
     petite = cv2.resize(empreinte_synthetique(3), (96, 103))  # taille SOCOFing
-    assert len(empreinte.extraire(petite).points) >= empreinte.POINTS_MIN
+    assert len(empreinte_orb.extraire(petite).points) >= empreinte_orb.POINTS_MIN
 
 
-def test_empreinte_serialisation_aller_retour():
+def test_empreinte_serialisation_aller_retour(moteur):
     gabarit = empreinte.creer_gabarit([empreinte_synthetique(4), empreinte_synthetique(5)])
     relu = empreinte.depuis_octets(empreinte.vers_octets(gabarit))
-    assert len(relu) == 2
-    assert np.array_equal(relu[0].descripteurs, gabarit[0].descripteurs)
-    assert np.array_equal(relu[1].points, gabarit[1].points)
+    assert relu == gabarit if moteur == "sourceafis" else len(relu) == 2
+    if moteur == "orb":
+        assert np.array_equal(relu[0].descripteurs, gabarit[0].descripteurs)
+        assert np.array_equal(relu[1].points, gabarit[1].points)
+
+
+def test_gabarit_d_un_autre_moteur_jamais_accepte(monkeypatch):
+    """Un gabarit ORB comparé à une capture SourceAFIS (ou l'inverse) donne 0 : refus."""
+    gabarit_orb = empreinte_orb.creer_gabarit([empreinte_synthetique(6)])
+    faux = empreinte_sourceafis.DescripteurEmpreinte(gabarit=b"x")
+    assert empreinte.comparer_gabarit(gabarit_orb, faux) == 0.0
+    assert empreinte.comparer_gabarit([faux], gabarit_orb[0]) == 0.0
+
+
+def test_moteur_inconnu_refuse(monkeypatch):
+    monkeypatch.setenv("EMPREINTE_MOTEUR", "inconnu")
+    with pytest.raises(ValueError):
+        empreinte.nom_moteur()
+
+
+def test_gabarit_sourceafis_d_un_autre_format_refuse():
+    with pytest.raises(ValueError):
+        empreinte_sourceafis.depuis_octets(b"PK-archive-orb")
+
+
+@besoin_sourceafis
+def test_sourceafis_reconnait_une_empreinte_reelle():
+    reelle = charger_image((FIXTURES / "empreinte_reelle.png").read_bytes())
+    gabarit = empreinte_sourceafis.creer_gabarit([reelle])
+    assert empreinte_sourceafis.comparer_gabarit(gabarit, empreinte_sourceafis.extraire(reelle)) == 1.0
+    autre = empreinte_sourceafis.extraire(nouvelle_capture(empreinte_synthetique(8), 1))
+    assert empreinte_sourceafis.comparer_gabarit(gabarit, autre) < 0.5
 
 
 # ---------------------------------------------------------------- visage

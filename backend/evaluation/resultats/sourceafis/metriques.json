@@ -1,0 +1,108 @@
+{
+  "date": "2026-12-12T18:12:46",
+  "graine": 42,
+  "donnees": {
+    "visage": {
+      "source": "LFW (scikit-learn)",
+      "personnes": 100,
+      "images": 400,
+      "fta": 87,
+      "fte": 2
+    },
+    "empreinte": {
+      "source": "FVC2002 jeux B",
+      "doigts": 20,
+      "images": 160,
+      "fta": 0,
+      "fte": 0,
+      "moteur": "sourceafis"
+    },
+    "sujets_chimeriques": 20,
+    "sujets_reglage": 10,
+    "sujets_test": 10
+  },
+  "comparaisons": {
+    "visage": {
+      "authentiques": 213,
+      "imposteurs": 20661
+    },
+    "empreinte": {
+      "authentiques": 100,
+      "imposteurs": 1900
+    },
+    "fusion_test": {
+      "authentiques": 115,
+      "imposteurs": 450
+    }
+  },
+  "modalites_tous_sujets": {
+    "visage": {
+      "eer": 0.0,
+      "seuil_eer": 0.6963770985603333,
+      "authentiques": 213,
+      "imposteurs": 20661,
+      "fausses_acceptations": 0,
+      "faux_rejets": 0,
+      "far_max_95": 0.0001452011035283868,
+      "frr_max_95": 0.014084507042253521
+    },
+    "empreinte": {
+      "eer": 0.04,
+      "seuil_eer": 0.15070101807993963,
+      "authentiques": 100,
+      "imposteurs": 1900,
+      "fausses_acceptations": 76,
+      "faux_rejets": 4,
+      "far_max_95": 0.04977950205398659,
+      "frr_max_95": 0.09837217232607373
+    }
+  },
+  "enrolement": {
+    "visage": 1,
+    "empreinte": 3
+  },
+  "eer_test": {
+    "visage": 0.0,
+    "empreinte": 0.057777777777777775,
+    "fusion": 0.0011111111111111111
+  },
+  "seuils_eer_test": {
+    "visage": 0.7684946060180664,
+    "empreinte": 0.14048192342030402
+  },
+  "reglage": {
+    "poids_visage": 0.5,
+    "eer_fusion": 0.0,
+    "far_cible": 0.01
+  },
+  "configuration": {
+    "EMPREINTE_MOTEUR": "sourceafis",
+    "AUTH_SEUIL": 0.348,
+    "AUTH_POIDS_VISAGE": 0.5,
+    "AUTH_POIDS_EMPREINTE": 0.5,
+    "AUTH_MIN_VISAGE": 0.6683,
+    "AUTH_MIN_EMPREINTE": 0.2124
+  },
+  "regle_et": {
+    "far_visage_cible": 0.001,
+    "frr_empreinte_cible": 0.1,
+    "attaques_partielles_test": {
+      "vrai_visage_fausse_empreinte": {
+        "essais": 1035,
+        "acceptes_sans_regle_et": 1.0,
+        "acceptes_avec_regle_et": 0.015458937198067632
+      },
+      "faux_visage_vraie_empreinte": {
+        "essais": 450,
+        "acceptes_sans_regle_et": 0.92,
+        "acceptes_avec_regle_et": 0.0
+      }
+    }
+  },
+  "test_au_seuil": {
+    "far": 0.0,
+    "frr": 0.09565217391304348,
+    "far_max_95": 0.006666666666666667,
+    "frr_max_95": 0.16319378342862434
+  }
+}

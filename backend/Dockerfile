@@ -3,11 +3,20 @@ FROM python:3.14.6-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     INSIGHTFACE_ROOT=/app/models/insightface \
+    SOURCEAFIS_LIB=/opt/sourceafis \
     PIP_DEFAULT_TIMEOUT=120 \
     PIP_RETRIES=10 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
+
+# P2 : Java pour SourceAFIS (comparateur d'empreinte).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-21-jre-headless \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/installer_sourceafis.py ./scripts/installer_sourceafis.py
+RUN python scripts/installer_sourceafis.py --dossier /opt/sourceafis
 
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \

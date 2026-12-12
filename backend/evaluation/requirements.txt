@@ -1,0 +1,3 @@
+# Dépendances supplémentaires pour l'évaluation F9 (pas nécessaires au serveur)
+scikit-learn>=1.5
+matplotlib>=3.9

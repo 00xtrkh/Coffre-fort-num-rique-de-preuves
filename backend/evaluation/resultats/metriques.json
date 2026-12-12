@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-11T23:31:10",
+  "graine": 42,
+  "donnees": {
+    "visage": {
+      "source": "LFW (scikit-learn)",
+      "personnes": 100,
+      "images": 400,
+      "fta": 87,
+      "fte": 2
+    },
+    "empreinte": {
+      "source": "FVC2002 jeux B",
+      "doigts": 20,
+      "images": 160,
+      "fta": 0,
+      "fte": 0
+    },
+    "sujets_chimeriques": 20,
+    "sujets_reglage": 10,
+    "sujets_test": 10
+  },
+  "comparaisons": {
+    "visage": {
+      "authentiques": 213,
+      "imposteurs": 20661
+    },
+    "empreinte": {
+      "authentiques": 100,
+      "imposteurs": 1900
+    },
+    "fusion_test": {
+      "authentiques": 115,
+      "imposteurs": 450
+    }
+  },
+  "modalites_tous_sujets": {
+    "visage": {
+      "eer": 0.0,
+      "seuil_eer": 0.6963770985603333,
+      "authentiques": 213,
+      "imposteurs": 20661,
+      "fausses_acceptations": 0,
+      "faux_rejets": 0,
+      "far_max_95": 0.0001452011035283868,
+      "frr_max_95": 0.014084507042253521
+    },
+    "empreinte": {
+      "eer": 0.3157894736842105,
+      "seuil_eer": 0.1,
+      "authentiques": 100,
+      "imposteurs": 1900,
+      "fausses_acceptations": 611,
+      "faux_rejets": 31,
+      "far_max_95": 0.3429234404105552,
+      "frr_max_95": 0.40626239477955695
+    }
+  },
+  "enrolement": {
+    "visage": 1,
+    "empreinte": 3
+  },
+  "eer_test": {
+    "visage": 0.0,
+    "empreinte": 0.29555555555555557,
+    "fusion": 0.0
+  },
+  "seuils_eer_test": {
+    "visage": 0.7684946060180664,
+    "empreinte": 0.1
+  },
+  "reglage": {
+    "poids_visage": 0.55,
+    "eer_fusion": 0.0,
+    "far_cible": 0.01
+  },
+  "configuration": {
+    "AUTH_SEUIL": 0.3871,
+    "AUTH_POIDS_VISAGE": 0.55,
+    "AUTH_POIDS_EMPREINTE": 0.45
+  },
+  "test_au_seuil": {
+    "far": 0.0,
+    "frr": 0.0,
+    "far_max_95": 0.006666666666666667,
+    "frr_max_95": 0.02608695652173913
+  }
+}

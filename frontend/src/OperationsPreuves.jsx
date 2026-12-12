@@ -31,7 +31,7 @@ function BadgeStatut({ statut }) {
 function DemandeCard({ demande, session, executer, traiter, occupe }) {
   const [motifRefus, setMotifRefus] = useState("");
   const estDemandeur = demande.demandeur_id === session?.charge?.sub;
-  const estValidateur = ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role);
+  const peutDecider = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
   const type = demande.type_demande === "TRANSFERT" ? "Transfert" : "Export";
 
   return (
@@ -52,7 +52,7 @@ function DemandeCard({ demande, session, executer, traiter, occupe }) {
         {demande.motif_echec && <><dt>Échec</dt><dd>{demande.motif_echec}</dd></>}
       </dl>
 
-      {estValidateur && demande.statut === "EN_ATTENTE" && (
+      {peutDecider && !estDemandeur && demande.statut === "EN_ATTENTE" && (
         <div className="f5-actions">
           <Field label="Motif du refus" htmlFor={`refus-${demande.id}`}>
             <input
@@ -111,7 +111,9 @@ export default function OperationsPreuves({ session }) {
 
   const complete = Boolean(session?.jeton && session?.charge?.portee === "COMPLETE");
   const roleOperation = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
-  const roleValidation = ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role);
+  const roleDemande = session?.role === "ENQUETEUR";
+  const roleDecision = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
+  const roleLectureFile = ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role);
 
   const charger = useCallback(async () => {
     if (!complete) return;
@@ -120,7 +122,7 @@ export default function OperationsPreuves({ session }) {
       api.historique(session),
       roleOperation ? api.preuves(session) : Promise.resolve([]),
       roleOperation ? api.destinataires(session) : Promise.resolve([]),
-      roleValidation ? api.enAttente(session) : Promise.resolve([]),
+      roleDecision || roleLectureFile ? api.enAttente(session) : Promise.resolve([]),
     ]);
     setTableau(resultat[0]);
     setDemandes(resultat[1]);
@@ -129,7 +131,7 @@ export default function OperationsPreuves({ session }) {
     setEnAttente(resultat[4]);
     setPreuveId((courant) => courant || resultat[2][0]?.id || "");
     setDestinataireId((courant) => courant || resultat[3][0]?.id || "");
-  }, [complete, roleOperation, roleValidation, session]);
+  }, [complete, roleOperation, roleDecision, roleLectureFile, session]);
 
   useEffect(() => {
     let actif = true;
@@ -257,8 +259,8 @@ export default function OperationsPreuves({ session }) {
                 <Stepper steps={["Demande", "Approbation tierce", "Exécution contrôlée", "Trace d’audit"]} current={tableau?.en_attente ? 1 : 0} />
                 <p className="muted">Les exports incluent la preuve déchiffrée après vérification SHA-256 et un rapport JSON. Le serveur ne conserve pas de copie en clair.</p>
                 <div className="row">
-                  <Button icon="activity" onClick={() => setOnglet("demande")} disabled={!roleOperation}>Créer une demande</Button>
-                  {roleValidation && <Button variant="secondary" onClick={() => setOnglet("validation")}>Voir les validations</Button>}
+                  <Button icon="activity" onClick={() => setOnglet("demande")} disabled={!roleDemande}>Créer une demande</Button>
+                  {(roleDecision || roleLectureFile) && <Button variant="secondary" onClick={() => setOnglet("validation")}>Voir les validations</Button>}
                 </div>
               </Card>
             </>
@@ -266,7 +268,7 @@ export default function OperationsPreuves({ session }) {
 
           {!initialisation && onglet === "demande" && (
             <Card title="Nouvelle demande" icon="lock" subtitle="Votre identité est tirée du jeton de session.">
-              {!roleOperation ? <Alert tone="warning">Le rôle {session?.role || "courant"} peut valider les demandes, mais ne peut pas demander un transfert ou un export.</Alert> : preuves.length === 0 ? <Alert tone="info">Aucune preuve intégrée détenue par votre compte.</Alert> : (
+              {!roleDemande ? <Alert tone="warning">Seuls les enquêteurs peuvent créer une demande de transfert ou d’export. Le rôle {session?.role || "courant"} n’est pas autorisé à en créer.</Alert> : preuves.length === 0 ? <Alert tone="info">Aucune preuve intégrée détenue par votre compte.</Alert> : (
                 <form className="f5-form" onSubmit={creer}>
                   <Field label="Opération" htmlFor="f5-type">
                     <select id="f5-type" value={type} onChange={(event) => { setType(event.target.value); setConfirmation(false); }}>
@@ -291,7 +293,7 @@ export default function OperationsPreuves({ session }) {
                   </Field>
                   <div className="f5-confirm">
                     <Icon name="alert" />
-                    <span>La demande ne réalise pas l’opération. Un agent habilité différent devra l’approuver.</span>
+                    <span>La demande ne réalise pas l’opération. Un déposant ou un enquêteur différent devra la décider.</span>
                   </div>
                   <label className="f5-ack" htmlFor="f5-confirmation">
                     <input id="f5-confirmation" type="checkbox" checked={confirmation} onChange={(event) => setConfirmation(event.target.checked)} />
@@ -306,8 +308,8 @@ export default function OperationsPreuves({ session }) {
           )}
 
           {!initialisation && onglet === "validation" && (
-            <Card title="Demandes en attente" icon="user" subtitle="Seuls les auditeurs et administrateurs actifs peuvent décider.">
-              {!roleValidation ? <Alert tone="warning">Votre rôle ne permet pas d’approuver ou de refuser une demande.</Alert> : enAttente.length === 0 ? <p className="muted">Aucune demande en attente.</p> : (
+            <Card title="Demandes en attente" icon="user" subtitle="Les déposants et enquêteurs actifs peuvent décider des demandes d’un autre agent.">
+              {!roleDecision && !roleLectureFile ? <Alert tone="warning">Votre rôle ne permet pas de consulter la file de demandes.</Alert> : enAttente.length === 0 ? <p className="muted">Aucune demande en attente.</p> : (
                 <div className="f5-request-list">
                   {enAttente.map((demande) => <DemandeCard key={demande.id} demande={demande} session={session} traiter={traiter} executer={executer} occupe={chargement} />)}
                 </div>
@@ -316,7 +318,7 @@ export default function OperationsPreuves({ session }) {
           )}
 
           {!initialisation && onglet === "historique" && (
-            <Card title="Historique des demandes" icon="activity" subtitle="Les demandeurs voient leurs demandes; les validateurs habilités voient la file globale.">
+            <Card title="Historique des demandes" icon="activity" subtitle="Les déposants et enquêteurs voient les demandes auxquelles ils participent; les auditeurs et administrateurs ont une vue globale en lecture seule.">
               {demandes.length === 0 ? <p className="muted">Aucune demande à afficher.</p> : (
                 <div className="f5-request-list">
                   {demandes.map((demande) => <DemandeCard key={demande.id} demande={demande} session={session} traiter={traiter} executer={executer} occupe={chargement} />)}

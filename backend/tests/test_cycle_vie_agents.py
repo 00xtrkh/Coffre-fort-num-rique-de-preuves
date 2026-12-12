@@ -26,7 +26,7 @@ def _agent(db, role_name: str, statut: str) -> Agent:
         pseudonyme=f"test-{uuid4().hex[:12]}",
         role_id=role.id,
         statut=statut,
-        cle_publique=b"p" * 32,
+        cle_publique=os.urandom(32),
     )
     db.add(agent)
     db.flush()

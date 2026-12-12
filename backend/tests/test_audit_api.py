@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -23,7 +24,7 @@ def _entetes(role: str, portee: str | None = None) -> dict[str, str]:
         role_db = db.execute(select(Role).where(Role.nom == role)).scalar_one()
         agent = Agent(
             id=str(uuid4()), pseudonyme=f"audit-{uuid4().hex[:12]}",
-            role_id=role_db.id, statut="ACTIF", cle_publique=b"p" * 32,
+            role_id=role_db.id, statut="ACTIF", cle_publique=os.urandom(32),
         )
         agent.role = role_db
         db.add(agent)

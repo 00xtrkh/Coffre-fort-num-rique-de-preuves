@@ -48,7 +48,11 @@ Le volume local séparé protège contre certaines manipulations SQL ordinaires 
 
 `GET /audit/verification` exige le rôle `AUDITEUR` ou `ADMINISTRATEUR` avec la portée JWT `COMPLETE`. La réponse contient `valide`, `entrees_verifiees`, `position_erreur`, `type_anomalie`, `erreur`, `dernier_hash_valide` et un objet `dernier_ancrage` (état, séquence, entrée, hash, heure et diagnostic). Elle ne retourne aucun secret, clé ni signature.
 
-Après le contrôle, l'API ajoute `AUDIT_VERIFICATION` dans la transaction courante. Cette ligne ne modifie pas le résultat déjà calculé et sera examinée au prochain appel. En cas d'échec d'écriture, la réponse est `503` et aucune vérification n'est déclarée réussie.
+`GET /audit/verification` est en lecture seule : il lit les entrées persistées et le fichier d'ancrage, vérifie les hashes, signatures et le chaînage des ancrages, puis retourne le rapport sans commit ni écriture dans le journal. L'ouverture de l'écran Audit déclenche toujours la vérification automatique et son bouton reste disponible ; ces deux actions demandent le rapport puis actualisent l'historique affiché.
+
+`GET /audit/entrees` retourne une page des événements persistés, réservée aux mêmes rôles et portée. Elle ne fait que sélectionner les champs nécessaires à l'affichage et ne modifie pas le journal.
+
+Les anciens événements `AUDIT_VERIFICATION` créés par des versions précédentes restent dans le journal et sont vérifiés comme les autres entrées historiques. Ils ne sont ni supprimés ni réécrits. La route actuelle ne crée plus de nouvel événement `AUDIT_VERIFICATION` : les vérifications futures ne consignent donc plus leur auteur ou leur résultat dans la chaîne cryptographique.
 
 L'onglet « Vérification audit » est ajouté au shell React existant uniquement pour les rôles auditeur et administrateur ayant une portée complète. Il réutilise `Card`, `Button`, `Badge`, `Alert`, `Icon` et les styles existants.
 

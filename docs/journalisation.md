@@ -38,7 +38,7 @@ Une action commence par une lettre majuscule ASCII. Elle utilise des majuscules,
 | Authentification | `AUTH_OK`, `AUTH_REFUS`, `AUTH_REJEU`, `ACCES_ALTERNATIF_OK` |
 | Preuves et intégrité | `DEPOT_PREUVE`, `CONSULTATION`, `ALERTE_INTEGRITE` |
 | Demandes et circulation des preuves | `DEMANDE`, `TRANSFERT`, `EXPORT` |
-| Audit | `AUDIT_VERIFICATION` |
+| Audit | `AUDIT_VERIFICATION` (événement historique conservé; la route actuelle ne l'émet plus) |
 
 ## Exemples pour l’équipe
 
@@ -139,7 +139,7 @@ Sous PostgreSQL, chaque ajout vérifie `READ COMMITTED`, prend un verrou consult
 
 ### Endpoint de vérification
 
-`GET /audit/verification` est réservé aux rôles `AUDITEUR` et `ADMINISTRATEUR` avec une portée `COMPLETE`. Il vérifie les hashes, signatures et ancrages, puis ajoute `AUDIT_VERIFICATION` après le contrôle. Le rapport courant n'inclut donc pas cette nouvelle ligne; une vérification ultérieure la contrôlera. Le JSON donne l'état général, le nombre de lignes, la première anomalie, son type, le dernier hash vérifié et le dernier état d'ancrage. Aucune signature, clé ou secret n'est retourné.
+`GET /audit/verification` est réservé aux rôles `AUDITEUR` et `ADMINISTRATEUR` avec une portée `COMPLETE`. Il vérifie les hashes, signatures et ancrages, puis retourne le rapport sans ajouter, modifier ni supprimer d'entrée. L'ouverture de l'écran peut lancer cette vérification automatiquement ; elle reste sans écriture dans le journal. Les anciennes entrées `AUDIT_VERIFICATION` sont conservées et vérifiées normalement, mais la route actuelle n'en crée plus de nouvelles. Le JSON donne l'état général, le nombre de lignes, la première anomalie, son type, le dernier hash vérifié et le dernier état d'ancrage. Aucune signature, clé ou secret n'est retourné.
 
 ### Événements de preuve
 

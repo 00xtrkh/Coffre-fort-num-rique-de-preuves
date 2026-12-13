@@ -58,14 +58,27 @@ def test_image_png_chargee():
 
 
 # ---------------------------------------------------------------- empreinte
+def empreinte_reelle_grise() -> np.ndarray:
+    reelle = charger_image((FIXTURES / "empreinte_reelle.png").read_bytes())
+    return cv2.cvtColor(reelle, cv2.COLOR_BGR2GRAY)
+
+
 def test_empreinte_meme_doigt_score_eleve_autre_doigt_score_faible():
-    doigt = empreinte_synthetique(1)
+    doigt = empreinte_reelle_grise()
     gabarit = empreinte.creer_gabarit([doigt, nouvelle_capture(doigt, 10)])
     score_meme = empreinte.comparer_gabarit(gabarit, empreinte.extraire(nouvelle_capture(doigt, 20)))
     autre = nouvelle_capture(empreinte_synthetique(99), 30)
     score_autre = empreinte.comparer_gabarit(gabarit, empreinte.extraire(autre))
     assert 0.0 <= score_autre < score_meme <= 1.0
     assert score_meme - score_autre > 0.3
+
+
+def test_empreinte_reelle_reconnue_et_autre_refusee():
+    reelle = charger_image((FIXTURES / "empreinte_reelle.png").read_bytes())
+    gabarit = empreinte.creer_gabarit([reelle])
+    assert empreinte.comparer_gabarit(gabarit, empreinte.extraire(reelle)) == 1.0
+    autre = empreinte.extraire(nouvelle_capture(empreinte_synthetique(8), 1))
+    assert empreinte.comparer_gabarit(gabarit, autre) < 0.5
 
 
 def test_empreinte_sans_contraste_refusee():
@@ -78,17 +91,15 @@ def test_empreinte_floue_refusee():
         empreinte.extraire(cv2.GaussianBlur(empreinte_synthetique(2), (0, 0), 8))
 
 
-def test_petite_empreinte_agrandie():
-    petite = cv2.resize(empreinte_synthetique(3), (96, 103))  # taille SOCOFing
-    assert len(empreinte.extraire(petite).points) >= empreinte.POINTS_MIN
-
-
 def test_empreinte_serialisation_aller_retour():
-    gabarit = empreinte.creer_gabarit([empreinte_synthetique(4), empreinte_synthetique(5)])
-    relu = empreinte.depuis_octets(empreinte.vers_octets(gabarit))
-    assert len(relu) == 2
-    assert np.array_equal(relu[0].descripteurs, gabarit[0].descripteurs)
-    assert np.array_equal(relu[1].points, gabarit[1].points)
+    doigt = empreinte_reelle_grise()
+    gabarit = empreinte.creer_gabarit([doigt, nouvelle_capture(doigt, 5)])
+    assert empreinte.depuis_octets(empreinte.vers_octets(gabarit)) == gabarit
+
+
+def test_gabarit_d_un_format_inconnu_refuse():
+    with pytest.raises(ValueError):
+        empreinte.depuis_octets(b"PK-ancien-format")
 
 
 # ---------------------------------------------------------------- visage

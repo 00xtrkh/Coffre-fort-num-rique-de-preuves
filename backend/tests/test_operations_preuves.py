@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,8 @@ from app.stockage.database import (
     init_db,
 )
 from app.stockage.fichiers import chiffrer_fichier
+from app.stockage.journal_db import verifier_journal_sql
+from app.stockage.journal_service import journaliser as journaliser_reel
 
 ROLE_IDS = {"DEPOSANT": 1, "ENQUETEUR": 2, "ADMINISTRATEUR": 3, "AUDITEUR": 4}
 
@@ -44,7 +47,7 @@ def _agent(role_nom: str, *, statut: str = "ACTIF") -> dict[str, str]:
                 pseudonyme=pseudonyme,
                 role_id=role.id,
                 statut=statut,
-                cle_publique=b"test-public-key",
+                cle_publique=os.urandom(32),
             )
         )
         db.commit()
@@ -111,9 +114,9 @@ def _approuver(client: TestClient, validateur: dict[str, str], demande_id: str):
 
 def test_transfert_demande_approbation_execution_et_audit_atomiques() -> None:
     demandeur, destinataire, validateur = (
-        _agent("DEPOSANT"),
         _agent("ENQUETEUR"),
-        _agent("AUDITEUR"),
+        _agent("DEPOSANT"),
+        _agent("DEPOSANT"),
     )
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -143,18 +146,25 @@ def test_transfert_demande_approbation_execution_et_audit_atomiques() -> None:
         preuve = db.get(Preuve, preuve_id)
         assert preuve is not None and preuve.detenteur_actuel == destinataire["id"]
         evenements = list(
-            db.scalars(select(JournalAudit).where(JournalAudit.ressource_id == demande.json()["id"]))
+            db.scalars(
+                select(JournalAudit).where(
+                    JournalAudit.ressource_id.in_((preuve_id, demande.json()["id"]))
+                )
+            )
         )
-        assert {event.action for event in evenements} >= {
-            "DEMANDE_TRANSFERT",
-            "APPROBATION_TRANSFERT",
-            "TRANSFERT_EXECUTE",
+        assert {
+            (event.action, event.ressource_id) for event in evenements
+        } >= {
+            ("DEMANDE_TRANSFERT", demande.json()["id"]),
+            ("APPROBATION_TRANSFERT", demande.json()["id"]),
+            ("INTEGRITE_TRANSFERT_OK", preuve_id),
+            ("TRANSFERT_EXECUTE", demande.json()["id"]),
         }
 
 
 @pytest.mark.parametrize("statut", ["SUSPENDU", "EN_ENROLEMENT"])
 def test_destinataire_inactif_ou_non_habilite_refuse(statut: str) -> None:
-    demandeur = _agent("DEPOSANT")
+    demandeur = _agent("ENQUETEUR")
     destinataire = _agent("ENQUETEUR", statut=statut)
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -163,7 +173,7 @@ def test_destinataire_inactif_ou_non_habilite_refuse(statut: str) -> None:
 
 
 def test_preuve_absente_non_detenu_autodestinataire_et_identite_falsifiee_refuses() -> None:
-    demandeur, tiers, validateur = _agent("DEPOSANT"), _agent("DEPOSANT"), _agent("AUDITEUR")
+    demandeur, tiers = _agent("ENQUETEUR"), _agent("DEPOSANT")
     preuve_id = _preuve(tiers["id"])
     preuve_propre = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -180,7 +190,7 @@ def test_preuve_absente_non_detenu_autodestinataire_et_identite_falsifiee_refuse
 
 
 def test_auto_approbation_interdite_refus_et_double_decision() -> None:
-    demandeur, destinataire, valideur = _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR")
+    demandeur, destinataire, valideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
         demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
@@ -194,11 +204,11 @@ def test_auto_approbation_interdite_refus_et_double_decision() -> None:
         assert refuse.status_code == 200
         assert refuse.json()["statut"] == "REFUSEE"
         assert refuse.json()["motif_refus"]
-        assert _approuver(client, _agent("ADMINISTRATEUR"), demande["id"]).status_code == 409
+        assert _approuver(client, _agent("ADMINISTRATEUR"), demande["id"]).status_code == 403
 
 
 def test_session_f8_et_agent_inactif_refuses_sur_les_routes_f5() -> None:
-    demandeur, destinataire, validateur = _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR")
+    demandeur, destinataire, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
     inactif = _agent("DEPOSANT", statut="SUSPENDU")
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -240,7 +250,7 @@ def test_session_f8_et_agent_inactif_refuses_sur_les_routes_f5() -> None:
 
 
 def test_export_exige_approbation_contient_un_rapport_sha256_et_est_unique() -> None:
-    demandeur, validateur = _agent("DEPOSANT"), _agent("AUDITEUR")
+    demandeur, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT")
     contenu = b"contenu original a exporter"
     preuve_id = _preuve(demandeur["id"], nom="preuve.txt", contenu=contenu)
     with TestClient(app) as client:
@@ -283,7 +293,7 @@ def test_export_exige_approbation_contient_un_rapport_sha256_et_est_unique() -> 
 
 
 def test_export_tamper_marque_preuve_suspecte_et_journalise_incident() -> None:
-    demandeur, validateur = _agent("DEPOSANT"), _agent("AUDITEUR")
+    demandeur, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
         demande = client.post(
@@ -321,7 +331,7 @@ def test_export_tamper_marque_preuve_suspecte_et_journalise_incident() -> None:
 
 def test_preuve_modifiee_apres_demande_echoue_sans_transfert_partiel() -> None:
     demandeur, destinataire, tiers, validateur = (
-        _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("AUDITEUR")
+        _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT"), _agent("DEPOSANT")
     )
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -343,7 +353,7 @@ def test_preuve_modifiee_apres_demande_echoue_sans_transfert_partiel() -> None:
 
 def test_expiration_et_acces_a_une_demande_hors_perimetre() -> None:
     demandeur, destinataire, validateur, autre = (
-        _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR"), _agent("DEPOSANT")
+        _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT"), _agent("DEPOSANT")
     )
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -367,7 +377,7 @@ def test_expiration_et_acces_a_une_demande_hors_perimetre() -> None:
 
 
 def test_ancienne_demande_sans_expiration_est_bloquee_et_journalisee() -> None:
-    demandeur, destinataire, validateur = _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR")
+    demandeur, destinataire, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
     ancienne_id = str(uuid4())
     with SessionLocal() as db:
@@ -401,7 +411,7 @@ def test_ancienne_demande_sans_expiration_est_bloquee_et_journalisee() -> None:
 
 
 def test_echec_audit_annule_la_creation_de_demande(monkeypatch: pytest.MonkeyPatch) -> None:
-    demandeur, destinataire = _agent("DEPOSANT"), _agent("ENQUETEUR")
+    demandeur, destinataire = _agent("ENQUETEUR"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
 
     def journal_indisponible(*args, **kwargs):
@@ -419,7 +429,7 @@ def test_echec_audit_annule_la_creation_de_demande(monkeypatch: pytest.MonkeyPat
 
 def test_deux_validateurs_sur_un_etat_stale_ne_peuvent_pas_approuver_deux_fois() -> None:
     demandeur, destinataire, valideur_1, valideur_2 = (
-        _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR"), _agent("ADMINISTRATEUR")
+        _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT"), _agent("ENQUETEUR")
     )
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
@@ -442,7 +452,7 @@ def test_deux_validateurs_sur_un_etat_stale_ne_peuvent_pas_approuver_deux_fois()
 
 
 def test_deux_executions_sur_un_etat_approuve_ne_produisent_qu_un_transfert() -> None:
-    demandeur, destinataire, validateur = _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR")
+    demandeur, destinataire, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
         demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
@@ -469,7 +479,7 @@ def test_deux_executions_sur_un_etat_approuve_ne_produisent_qu_un_transfert() ->
 
 
 def test_echec_audit_annule_le_transfert_et_garde_la_demande_approuvee(monkeypatch: pytest.MonkeyPatch) -> None:
-    demandeur, destinataire, validateur = _agent("DEPOSANT"), _agent("ENQUETEUR"), _agent("AUDITEUR")
+    demandeur, destinataire, validateur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
     preuve_id = _preuve(demandeur["id"])
     with TestClient(app) as client:
         demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
@@ -487,3 +497,334 @@ def test_echec_audit_annule_le_transfert_et_garde_la_demande_approuvee(monkeypat
     with SessionLocal() as db:
         assert db.get(Preuve, preuve_id).detenteur_actuel == demandeur["id"]
         assert db.get(DemandeValidation, demande["id"]).statut == "APPROUVEE"
+
+
+@pytest.mark.parametrize("role", ["DEPOSANT", "AUDITEUR", "ADMINISTRATEUR"])
+def test_seul_un_enqueteur_peut_demander_transfert_ou_export(role: str) -> None:
+    demandeur, destinataire = _agent(role), _agent("ENQUETEUR")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        assert _demander_transfert(client, demandeur, preuve_id, destinataire).status_code == 403
+        export = client.post(
+            "/operations-preuves/exports",
+            headers=_headers(demandeur),
+            json={"preuve_id": preuve_id, "motif": "export"},
+        )
+        assert export.status_code == 403
+    with SessionLocal() as db:
+        assert db.scalar(
+            select(DemandeValidation).where(DemandeValidation.preuve_id == preuve_id)
+        ) is None
+
+
+@pytest.mark.parametrize("role", ["DEPOSANT", "ENQUETEUR"])
+@pytest.mark.parametrize("decision", ["APPROUVER", "REFUSER"])
+def test_deposant_et_enqueteur_peuvent_decider_si_distincts(role: str, decision: str) -> None:
+    demandeur = _agent("ENQUETEUR")
+    destinataire = _agent("DEPOSANT")
+    decideur = _agent(role)
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
+        if decision == "APPROUVER":
+            resultat = _approuver(client, decideur, demande["id"])
+            assert resultat.status_code == 200, resultat.text
+            assert resultat.json()["statut"] == "APPROUVEE"
+        else:
+            resultat = client.post(
+                f"/operations-preuves/demandes/{demande['id']}/refus",
+                headers=_headers(decideur),
+                json={"motif_refus": "Décision métier de test"},
+            )
+            assert resultat.status_code == 200, resultat.text
+            assert resultat.json()["statut"] == "REFUSEE"
+
+
+@pytest.mark.parametrize("role", ["AUDITEUR", "ADMINISTRATEUR"])
+def test_auditeur_et_admin_conservent_la_lecture_mais_ne_decident_plus(role: str) -> None:
+    demandeur, destinataire, lecteur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent(role)
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
+        assert client.get(
+            "/operations-preuves/demandes/en-attente", headers=_headers(lecteur)
+        ).status_code == 200
+        assert _approuver(client, lecteur, demande["id"]).status_code == 403
+        refus = client.post(
+            f"/operations-preuves/demandes/{demande['id']}/refus",
+            headers=_headers(lecteur),
+            json={"motif_refus": "refus"},
+        )
+        assert refus.status_code == 403
+    with SessionLocal() as db:
+        assert db.get(DemandeValidation, demande["id"]).statut == "EN_ATTENTE"
+
+
+def test_services_f5_reverifient_les_roles_etats_en_base() -> None:
+    demandeur, destinataire, decideur, auditeur = (
+        _agent("ENQUETEUR"),
+        _agent("DEPOSANT"),
+        _agent("DEPOSANT"),
+        _agent("AUDITEUR"),
+    )
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        transfert = _preparer_transfert_approuve(
+            client, demandeur, destinataire, preuve_id, decideur
+        )
+        export_response = client.post(
+            "/operations-preuves/exports",
+            headers=_headers(demandeur),
+            json={"preuve_id": preuve_id, "motif": "export de test"},
+        )
+        assert export_response.status_code == 201, export_response.text
+        export = export_response.json()
+        assert _approuver(client, decideur, export["id"]).status_code == 200
+        attente_response = client.post(
+            "/operations-preuves/exports",
+            headers=_headers(demandeur),
+            json={"preuve_id": preuve_id, "motif": "demande encore en attente"},
+        )
+        assert attente_response.status_code == 201, attente_response.text
+
+    from app.stockage.operations_preuves import (
+        creer_demande,
+        executer_export,
+        executer_transfert,
+        valider_demande,
+    )
+
+    with SessionLocal() as db:
+        acteur_interdit = db.get(Agent, auditeur["id"])
+        acteur_demandeur = db.get(Agent, demandeur["id"])
+        acteur_decideur = db.get(Agent, decideur["id"])
+        assert acteur_interdit is not None
+        assert acteur_demandeur is not None and acteur_decideur is not None
+        operations_interdites = (
+            lambda: creer_demande(
+                db,
+                acteur_interdit,
+                preuve_id=preuve_id,
+                type_demande="EXPORT",
+                motif="appel direct",
+            ),
+            lambda: valider_demande(db, acteur_interdit, attente_response.json()["id"], approuver=True),
+            lambda: executer_transfert(db, acteur_interdit, transfert["id"]),
+            lambda: executer_export(db, acteur_interdit, export["id"]),
+        )
+        for operation in operations_interdites:
+            with pytest.raises(HTTPException) as erreur:
+                operation()
+            assert erreur.value.status_code == 403
+        with pytest.raises(HTTPException) as erreur:
+            creer_demande(
+                db,
+                acteur_demandeur,
+                preuve_id=preuve_id,
+                type_demande="INCONNU",
+                motif="appel direct",
+            )
+        assert erreur.value.status_code == 422
+        with pytest.raises(HTTPException) as erreur:
+            valider_demande(
+                db,
+                acteur_decideur,
+                attente_response.json()["id"],
+                approuver=False,
+            )
+        assert erreur.value.status_code == 422
+        assert db.get(DemandeValidation, transfert["id"]).statut == "APPROUVEE"
+        assert db.get(DemandeValidation, export["id"]).statut == "APPROUVEE"
+        assert db.get(DemandeValidation, attente_response.json()["id"]).statut == "EN_ATTENTE"
+
+
+def test_transfert_verifie_le_fichier_reel_et_journalise_succes() -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    contenu = b"preuve dont le contenu sera verifie avant le transfert"
+    preuve_id = _preuve(demandeur["id"], contenu=contenu)
+    with TestClient(app) as client:
+        demande = _demander_transfert(client, demandeur, preuve_id, destinataire).json()
+        assert _approuver(client, decideur, demande["id"]).status_code == 200
+        response = client.post(
+            f"/operations-preuves/demandes/{demande['id']}/executer-transfert",
+            headers=_headers(demandeur),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["statut"] == "EXECUTEE"
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        assert preuve.hash_sha256 == hashlib.sha256(contenu).hexdigest()
+        assert preuve.detenteur_actuel == destinataire["id"]
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "INTEGRITE_TRANSFERT_OK",
+                JournalAudit.ressource_id == preuve_id,
+            )
+        ) is not None
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "TRANSFERT_EXECUTE",
+                JournalAudit.ressource_id == demande["id"],
+            )
+        ) is not None
+        assert verifier_journal_sql(db).valide
+
+
+def _preparer_transfert_approuve(client: TestClient, demandeur, destinataire, preuve_id: str, decideur) -> dict:
+    demande_response = _demander_transfert(client, demandeur, preuve_id, destinataire)
+    assert demande_response.status_code == 201, demande_response.text
+    demande = demande_response.json()
+    approbation = _approuver(client, decideur, demande["id"])
+    assert approbation.status_code == 200, approbation.text
+    return demande
+
+
+def _executer_transfert(client: TestClient, demandeur, demande: dict):
+    return client.post(
+        f"/operations-preuves/demandes/{demande['id']}/executer-transfert",
+        headers=_headers(demandeur),
+    )
+
+
+def _assert_transfert_integrite_bloque(preuve_id: str, demande_id: str, demandeur, destinataire) -> None:
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        demande = db.get(DemandeValidation, demande_id)
+        assert preuve is not None and preuve.statut == "SUSPECTE"
+        assert preuve.detenteur_actuel == demandeur["id"]
+        assert demande is not None and demande.statut == "ECHEC"
+        assert demande.date_execution is not None
+        assert "hash" in (demande.motif_echec or "").lower() or "fichier" in (demande.motif_echec or "").lower()
+        assert preuve.detenteur_actuel != destinataire["id"]
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "ALERTE_INTEGRITE_TRANSFERT",
+                JournalAudit.ressource_id == preuve_id,
+            )
+        ) is not None
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "ECHEC_INTEGRITE_TRANSFERT",
+                JournalAudit.ressource_id == demande_id,
+            )
+        ) is not None
+        assert not db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "TRANSFERT_EXECUTE",
+                JournalAudit.ressource_id == demande_id,
+            )
+        )
+        assert verifier_journal_sql(db).valide
+
+
+def test_transfert_bloque_si_le_fichier_a_ete_altere() -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _preparer_transfert_approuve(client, demandeur, destinataire, preuve_id, decideur)
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        chemin = Path(preuve.chemin_fichier_chiffre)
+        chiffre = bytearray(chemin.read_bytes())
+        chiffre[-1] ^= 1
+        chemin.write_bytes(chiffre)
+    with TestClient(app) as client:
+        response = _executer_transfert(client, demandeur, demande)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "ALERTE_INTEGRITE_TRANSFERT"
+    _assert_transfert_integrite_bloque(preuve_id, demande["id"], demandeur, destinataire)
+
+
+@pytest.mark.parametrize("hash_reference", ["", "z" * 64])
+def test_transfert_bloque_si_hash_initial_absent_ou_invalide(hash_reference: str) -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _preparer_transfert_approuve(client, demandeur, destinataire, preuve_id, decideur)
+    with SessionLocal() as db:
+        db.execute(update(Preuve).where(Preuve.id == preuve_id).values(hash_sha256=hash_reference))
+        db.commit()
+    with TestClient(app) as client:
+        response = _executer_transfert(client, demandeur, demande)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "ALERTE_INTEGRITE_TRANSFERT"
+    _assert_transfert_integrite_bloque(preuve_id, demande["id"], demandeur, destinataire)
+    with SessionLocal() as db:
+        # Une vérification en échec ne remplace pas le hash de référence.
+        assert db.get(Preuve, preuve_id).hash_sha256 == hash_reference
+
+
+def test_transfert_bloque_si_le_fichier_stocke_est_absent() -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _preparer_transfert_approuve(client, demandeur, destinataire, preuve_id, decideur)
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        Path(preuve.chemin_fichier_chiffre).unlink()
+    with TestClient(app) as client:
+        response = _executer_transfert(client, demandeur, demande)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "ALERTE_INTEGRITE_TRANSFERT"
+    _assert_transfert_integrite_bloque(preuve_id, demande["id"], demandeur, destinataire)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Les permissions POSIX ne sont pas appliquées sous Windows")
+def test_transfert_bloque_si_le_fichier_stocke_est_illisible() -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _preparer_transfert_approuve(client, demandeur, destinataire, preuve_id, decideur)
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None
+        chemin = Path(preuve.chemin_fichier_chiffre)
+        chemin.chmod(0)
+    try:
+        with TestClient(app) as client:
+            response = _executer_transfert(client, demandeur, demande)
+    finally:
+        chemin.chmod(0o600)
+    assert response.status_code == 409
+    assert response.json()["detail"] == "ALERTE_INTEGRITE_TRANSFERT"
+    _assert_transfert_integrite_bloque(preuve_id, demande["id"], demandeur, destinataire)
+
+
+def test_echec_du_second_evenement_audit_annule_les_deux_entrees_et_le_transfert(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    demandeur, destinataire, decideur = _agent("ENQUETEUR"), _agent("DEPOSANT"), _agent("DEPOSANT")
+    preuve_id = _preuve(demandeur["id"])
+    with TestClient(app) as client:
+        demande = _preparer_transfert_approuve(client, demandeur, destinataire, preuve_id, decideur)
+
+        def journaliser_echec_second_evenement(db, agent, action, ressource_id=None, *, commit=True):
+            if action == "TRANSFERT_EXECUTE":
+                raise RuntimeError("Échec du deuxième événement")
+            journaliser_reel(db, agent, action, ressource_id, commit=commit)
+
+        monkeypatch.setattr(
+            "app.stockage.operations_preuves.journaliser", journaliser_echec_second_evenement
+        )
+        response = _executer_transfert(client, demandeur, demande)
+    assert response.status_code == 503
+    with SessionLocal() as db:
+        preuve = db.get(Preuve, preuve_id)
+        assert preuve is not None and preuve.detenteur_actuel == demandeur["id"]
+        assert db.get(DemandeValidation, demande["id"]).statut == "APPROUVEE"
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "INTEGRITE_TRANSFERT_OK",
+                JournalAudit.ressource_id == preuve_id,
+            )
+        ) is None
+        assert db.scalar(
+            select(JournalAudit).where(
+                JournalAudit.action == "TRANSFERT_EXECUTE",
+                JournalAudit.ressource_id == demande["id"],
+            )
+        ) is None
+        assert verifier_journal_sql(db).valide

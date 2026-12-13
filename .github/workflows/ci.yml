@@ -24,6 +24,11 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -36,6 +41,16 @@ jobs:
         with:
           path: ${{ github.workspace }}/.cache/insightface
           key: insightface-buffalo-l-v1
+
+      - name: Cache SourceAFIS
+        uses: actions/cache@v4
+        with:
+          path: backend/lib/sourceafis
+          key: sourceafis-3.18.1-v1
+
+      - name: Install SourceAFIS
+        run: python scripts/installer_sourceafis.py
+        working-directory: backend
 
       - name: Prefetch InsightFace model
         run: |

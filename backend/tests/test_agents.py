@@ -301,3 +301,113 @@ def test_pseudonyme_deja_utilise_409(client, admin):
         files=_fichiers([VISAGE.read_bytes()], [EMPREINTE.read_bytes()]),
     )
     assert seconde.status_code == 409
+
+
+# ------------------------------------------------- F1 : clé publique unique
+@besoin_modele
+def test_cle_publique_deja_utilisee_409(client, admin):
+    """Deux agents ne peuvent pas partager la même clé publique."""
+    _, publique = _cle()
+    premiere = client.post(
+        "/agents",
+        headers=_entete(admin),
+        data=_formulaire(f"cle-a-{uuid4().hex[:6]}", publique),
+        files=_fichiers([VISAGE.read_bytes()], [EMPREINTE.read_bytes()]),
+    )
+    assert premiere.status_code == 201, premiere.text
+    seconde = client.post(
+        "/agents",
+        headers=_entete(admin),
+        data=_formulaire(f"cle-b-{uuid4().hex[:6]}", publique),
+        files=_fichiers([VISAGE.read_bytes()], [EMPREINTE.read_bytes()]),
+    )
+    assert seconde.status_code == 409
+    assert "Clé publique" in seconde.json()["detail"]
+
+
+def test_cle_d_un_agent_revoque_jamais_reutilisee(client, admin):
+    """Même révoqué, un agent garde sa clé : elle reste attribuable à lui seul."""
+    revoque = _creer_agent("ENQUETEUR", statut="REVOQUE")
+    with SessionLocal() as db:
+        cle = db.get(Agent, revoque.id).cle_publique
+    reponse = client.post(
+        "/agents",
+        headers=_entete(admin),
+        data=_formulaire(f"reprise-{uuid4().hex[:6]}", base64.urlsafe_b64encode(cle).decode()),
+        files=_fichiers([VISAGE.read_bytes()], [EMPREINTE.read_bytes()]),
+    )
+    assert reponse.status_code == 409
+
+
+def test_contrainte_unique_en_base():
+    """La base refuse elle-même un doublon (cas de deux requêtes simultanées)."""
+    from sqlalchemy.exc import IntegrityError
+
+    existant = _creer_agent("ENQUETEUR")
+    with SessionLocal() as db:
+        cle = db.get(Agent, existant.id).cle_publique
+        db.add(
+            Agent(
+                id=str(uuid4()),
+                pseudonyme=f"copie-{uuid4().hex[:8]}",
+                role_id=existant.role_id,
+                statut="ACTIF",
+                cle_publique=cle,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+
+def _ancienne_base():
+    """Base SQLite créée avant la contrainte : table agent sans index unique."""
+    from sqlalchemy import create_engine, text
+
+    moteur = create_engine("sqlite://")
+    with moteur.begin() as connexion:
+        connexion.execute(
+            text(
+                "CREATE TABLE agent (id VARCHAR(36) PRIMARY KEY, pseudonyme VARCHAR(40), "
+                "role_id SMALLINT, statut VARCHAR(15), cle_publique BLOB)"
+            )
+        )
+    return moteur
+
+
+def test_ancienne_base_recoit_l_index_unique():
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from app.stockage.database import assurer_cle_publique_unique
+
+    moteur = _ancienne_base()
+    insertion = text(
+        "INSERT INTO agent (id, pseudonyme, role_id, statut, cle_publique) "
+        "VALUES (:id, :p, 2, 'ACTIF', :c)"
+    )
+    with moteur.begin() as connexion:
+        connexion.execute(insertion, {"id": "a", "p": "a", "c": b"1" * 32})
+    assurer_cle_publique_unique(moteur)
+    assurer_cle_publique_unique(moteur)  # idempotent
+    with pytest.raises(IntegrityError), moteur.begin() as connexion:
+        connexion.execute(insertion, {"id": "b", "p": "b", "c": b"1" * 32})
+
+
+def test_ancienne_base_avec_doublons_refusee():
+    from sqlalchemy import text
+
+    from app.stockage.database import assurer_cle_publique_unique
+
+    moteur = _ancienne_base()
+    with moteur.begin() as connexion:
+        for identifiant in ("x", "y"):
+            connexion.execute(
+                text(
+                    "INSERT INTO agent (id, pseudonyme, role_id, statut, cle_publique) "
+                    "VALUES (:id, :id, 2, 'ACTIF', :c)"
+                ),
+                {"id": identifiant, "c": b"2" * 32},
+            )
+    with pytest.raises(RuntimeError, match="x, y"):
+        assurer_cle_publique_unique(moteur)

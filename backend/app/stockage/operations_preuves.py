@@ -20,7 +20,12 @@ from .fichiers import FichierPreuveError
 from .journal_service import journaliser
 
 ROLES_OPERATION = ("DEPOSANT", "ENQUETEUR")
-ROLES_VALIDATION = ("AUDITEUR", "ADMINISTRATEUR")
+# Les droits de demande et d'exécution sont distincts.
+ROLES_DEMANDE = ("ENQUETEUR",)
+# La nouvelle règle F5 autorise ces rôles à prendre une décision.
+ROLES_DECISION = ("DEPOSANT", "ENQUETEUR")
+# Ces rôles conservent uniquement les droits de consultation globale déjà présents.
+ROLES_CONSULTATION_GLOBALE = ("AUDITEUR", "ADMINISTRATEUR")
 
 
 def _maintenant() -> datetime:
@@ -31,6 +36,23 @@ def _utc(valeur: datetime | None) -> datetime | None:
     if valeur is None:
         return None
     return valeur.replace(tzinfo=UTC) if valeur.tzinfo is None else valeur.astimezone(UTC)
+
+
+def _agent_en_base_autorise(db: Session, agent_id: str, roles: tuple[str, ...]) -> Agent:
+    """Recharge l'acteur afin que les services F5 ne dépendent pas du seul appelant API."""
+    agent = db.get(Agent, agent_id)
+    if (
+        agent is None
+        or agent.statut != "ACTIF"
+        or agent.role is None
+        or agent.role.nom not in roles
+        or (
+            agent.date_fin_habilitation is not None
+            and agent.date_fin_habilitation < date.today()
+        )
+    ):
+        raise HTTPException(status_code=403, detail="Agent inactif ou rôle non autorisé")
+    return agent
 
 
 def _ttl() -> int:
@@ -45,27 +67,20 @@ def _ttl() -> int:
 
 def agent_autorise(db: Session, claims: dict, roles: tuple[str, ...]) -> Agent:
     """Recoupe le rôle du JWT avec l'état courant de l'agent en base."""
-    agent = db.get(Agent, claims.get("sub"))
-    if (
-        agent is None
-        or agent.statut != "ACTIF"
-        or agent.role is None
-        or agent.role.nom not in roles
-        or claims.get("role") != agent.role.nom
-        or (
-            agent.date_fin_habilitation is not None
-            and agent.date_fin_habilitation < date.today()
-        )
-    ):
+    agent = _agent_en_base_autorise(db, claims.get("sub"), roles)
+    if claims.get("role") != agent.role.nom:
         raise HTTPException(status_code=403, detail="Agent inactif ou rôle non autorisé")
     return agent
 
 
-def _commit_avec_audit(
-    db: Session, agent: Agent, action: str, ressource_id: str
+def _commit_avec_audits(
+    db: Session,
+    agent: Agent,
+    evenements: tuple[tuple[str, str], ...],
 ) -> None:
     try:
-        journaliser(db, agent, action, ressource_id, commit=False)
+        for action, ressource_id in evenements:
+            journaliser(db, agent, action, ressource_id, commit=False)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -73,6 +88,12 @@ def _commit_avec_audit(
             status_code=503,
             detail="Opération annulée : le journal d'audit est indisponible",
         ) from exc
+
+
+def _commit_avec_audit(
+    db: Session, agent: Agent, action: str, ressource_id: str
+) -> None:
+    _commit_avec_audits(db, agent, ((action, ressource_id),))
 
 
 def _evenement(type_demande: str, operation: str) -> str:
@@ -114,6 +135,11 @@ def creer_demande(
     motif: str,
     destinataire_id: str | None = None,
 ) -> DemandeValidation:
+    agent = _agent_en_base_autorise(db, agent.id, ROLES_DEMANDE)
+    if type_demande not in ("TRANSFERT", "EXPORT"):
+        raise HTTPException(status_code=422, detail="Type de demande F5 invalide")
+    if not isinstance(motif, str) or not motif.strip():
+        raise HTTPException(status_code=422, detail="Le motif de la demande est obligatoire")
     preuve = _preuve(db, preuve_id)
     if preuve.detenteur_actuel != agent.id:
         raise HTTPException(status_code=403, detail="Seul le détenteur actuel peut demander l'opération")
@@ -182,6 +208,11 @@ def valider_demande(
     approuver: bool,
     motif_refus: str | None = None,
 ) -> DemandeValidation:
+    validateur = _agent_en_base_autorise(db, validateur.id, ROLES_DECISION)
+    if not approuver and (not isinstance(motif_refus, str) or not motif_refus.strip()):
+        raise HTTPException(status_code=422, detail="Le motif du refus est obligatoire")
+    if motif_refus is not None:
+        motif_refus = motif_refus.strip()
     demande = _demande(db, demande_id)
     if demande.demandeur_id == validateur.id:
         raise HTTPException(status_code=403, detail="L'auto-approbation est interdite")
@@ -233,7 +264,13 @@ def _demande_a_executer(
 
 
 def _marquer_echec(
-    db: Session, demande: DemandeValidation, agent: Agent, action: str, motif: str
+    db: Session,
+    demande: DemandeValidation,
+    agent: Agent,
+    action: str,
+    motif: str,
+    *,
+    evenements_supplementaires: tuple[tuple[str, str], ...] = (),
 ) -> None:
     resultat = db.execute(
         update(DemandeValidation)
@@ -244,10 +281,54 @@ def _marquer_echec(
     if resultat.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="La demande a déjà été exécutée")
-    _commit_avec_audit(db, agent, action, demande.id)
+    _commit_avec_audits(
+        db,
+        agent,
+        (*evenements_supplementaires, (action, demande.id)),
+    )
+
+
+def _marquer_echec_integrite_transfert(
+    db: Session,
+    preuve: Preuve,
+    demande: DemandeValidation,
+    agent: Agent,
+    motif: str,
+) -> None:
+    """Annule la transition encore non commitée et journalise l'alerte F6."""
+    resultat_preuve = db.execute(
+        update(Preuve)
+        .where(
+            Preuve.id == preuve.id,
+            Preuve.detenteur_actuel == demande.destinataire_id,
+        )
+        .values(detenteur_actuel=demande.demandeur_id, statut="SUSPECTE")
+        .execution_options(synchronize_session=False)
+    )
+    resultat_demande = db.execute(
+        update(DemandeValidation)
+        .where(
+            DemandeValidation.id == demande.id,
+            DemandeValidation.statut == "EXECUTEE",
+        )
+        .values(statut="ECHEC", motif_echec=motif)
+        .execution_options(synchronize_session=False)
+    )
+    if resultat_preuve.rowcount != 1 or resultat_demande.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="La demande a déjà été traitée")
+    _commit_avec_audits(
+        db,
+        agent,
+        (
+            ("ALERTE_INTEGRITE_TRANSFERT", preuve.id),
+            ("ECHEC_INTEGRITE_TRANSFERT", demande.id),
+        ),
+    )
 
 
 def executer_transfert(db: Session, agent: Agent, demande_id: str) -> DemandeValidation:
+    agent = _agent_en_base_autorise(db, agent.id, ROLES_OPERATION)
     demande = _demande_a_executer(db, agent, demande_id, "TRANSFERT")
     preuve = db.execute(
         select(Preuve)
@@ -313,12 +394,43 @@ def executer_transfert(db: Session, agent: Agent, demande_id: str) -> DemandeVal
     if resultat_demande.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="La demande a déjà été exécutée")
-    _commit_avec_audit(db, agent, "TRANSFERT_EXECUTE", demande.id)
+
+    # Vérifier après avoir préparé les UPDATE non commités minimise la fenêtre
+    # entre le contrôle du fichier mutable et le commit SQL de la garde.
+    # Aucun autre client ne voit la transition avant le commit.
+    hash_reference = preuve.hash_sha256
+    motif_integrite = None
+    if not isinstance(hash_reference, str) or re.fullmatch(r"[0-9a-f]{64}", hash_reference) is None:
+        motif_integrite = "Hash SHA-256 de référence absent ou invalide"
+    else:
+        try:
+            contenu_verifie = consulter_preuve(db, preuve, commit_on_integrity=False)
+            if hashlib.sha256(contenu_verifie).hexdigest() != hash_reference:
+                motif_integrite = "Le fichier ne correspond pas au hash SHA-256 du dépôt"
+        except (FichierPreuveError, OSError, TypeError, ValueError):
+            motif_integrite = "Fichier absent, illisible ou intégrité SHA-256 invalide"
+
+    if motif_integrite is not None:
+        preuve.statut = "SUSPECTE"
+        _marquer_echec_integrite_transfert(
+            db, preuve, demande, agent, motif_integrite
+        )
+        raise HTTPException(status_code=409, detail="ALERTE_INTEGRITE_TRANSFERT")
+
+    _commit_avec_audits(
+        db,
+        agent,
+        (
+            ("INTEGRITE_TRANSFERT_OK", preuve.id),
+            ("TRANSFERT_EXECUTE", demande.id),
+        ),
+    )
     db.expire_all()
     return _demande(db, demande.id)
 
 
 def executer_export(db: Session, agent: Agent, demande_id: str) -> tuple[bytes, str]:
+    agent = _agent_en_base_autorise(db, agent.id, ROLES_OPERATION)
     demande = _demande_a_executer(db, agent, demande_id, "EXPORT")
     preuve = db.execute(
         select(Preuve)
@@ -431,7 +543,7 @@ def demandes_visibles(db: Session, agent: Agent) -> list[DemandeValidation]:
         DemandeValidation.destinataire_id == agent.id,
         DemandeValidation.validateur_id == agent.id,
     ]
-    if agent.role.nom in ROLES_VALIDATION:
+    if agent.role.nom in ROLES_CONSULTATION_GLOBALE:
         return list(
             db.scalars(
                 select(DemandeValidation).order_by(DemandeValidation.date_demande.desc())
@@ -449,7 +561,7 @@ def demandes_visibles(db: Session, agent: Agent) -> list[DemandeValidation]:
 def demande_visible(db: Session, agent: Agent, demande_id: str) -> DemandeValidation:
     demande = _demande(db, demande_id)
     autorise = (
-        agent.role.nom in ROLES_VALIDATION
+        agent.role.nom in ROLES_CONSULTATION_GLOBALE
         or agent.id in (demande.demandeur_id, demande.destinataire_id, demande.validateur_id)
     )
     if not autorise:

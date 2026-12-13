@@ -1,4 +1,5 @@
 import hashlib
+import os
 from pathlib import Path
 from sqlalchemy import select
 from types import SimpleNamespace
@@ -40,7 +41,7 @@ def _jeton(role: str, portee: str = PORTEE_COMPLETE) -> str:
                 pseudonyme=agent.pseudonyme,
                 role_id=role_db.id,
                 statut="ACTIF",
-                cle_publique=b"test-public-key",
+                cle_publique=os.urandom(32),
             )
         )
         db.commit()

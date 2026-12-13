@@ -39,3 +39,13 @@ def pytest_configure() -> None:
         "JOURNAL_ANCHOR_VERIFYING_KEYS",
     ):
         os.environ.pop(variable, None)
+
+    # L'empreinte est comparée par SourceAFIS (Java) : sans Java ou sans les .jar,
+    # on arrête tout de suite avec un message clair (voir docs/sourceafis.md).
+    from app.biometrie import empreinte
+
+    if not empreinte.disponible():
+        raise RuntimeError(
+            "SourceAFIS indisponible : installer Java 17+ puis lancer "
+            "« python scripts/installer_sourceafis.py » depuis backend/"
+        )

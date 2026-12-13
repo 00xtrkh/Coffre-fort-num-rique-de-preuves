@@ -20,8 +20,10 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
+    func,
     inspect as sa_inspect,
     select,
+    text,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -62,7 +64,8 @@ class Agent(Base):
     pseudonyme: Mapped[str] = mapped_column(String(40), unique=True)
     role_id: Mapped[int] = mapped_column(SmallInteger, ForeignKey("role.id"))
     statut: Mapped[str] = mapped_column(String(15), default="EN_ENROLEMENT")
-    cle_publique: Mapped[bytes] = mapped_column(LargeBinary)
+    # Une clé publique = un seul agent, même révoqué (F1, non-répudiation).
+    cle_publique: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     date_fin_habilitation: Mapped[date | None] = mapped_column(Date, nullable=True)
     echecs_consecutifs: Mapped[int] = mapped_column(Integer, default=0)
     verrouille_jusqua: Mapped[datetime | None] = mapped_column(
@@ -375,10 +378,56 @@ def _installer_protections_journal(connecteur: Engine | None = None) -> None:
         )
 
 
+INDEX_CLE_PUBLIQUE_UNIQUE = "uq_agent_cle_publique"
+
+
+def assurer_cle_publique_unique(moteur: Engine) -> None:
+    """F1 : garantit en base qu'une clé publique n'appartient qu'à un seul agent.
+
+    Les nouvelles bases ont déjà la contrainte (``unique=True`` sur le modèle).
+    Pour une base créée avant, on ajoute un index unique ; si des doublons
+    existent déjà, le démarrage est refusé avec la liste des agents concernés.
+    """
+
+    inspecteur = sa_inspect(moteur)
+    deja_unique = any(
+        contrainte.get("column_names") == ["cle_publique"]
+        for contrainte in inspecteur.get_unique_constraints(Agent.__tablename__)
+    ) or any(
+        index.get("unique") and index.get("column_names") == ["cle_publique"]
+        for index in inspecteur.get_indexes(Agent.__tablename__)
+    )
+    if deja_unique:
+        return
+    with moteur.begin() as connexion:
+        doublons = connexion.execute(
+            select(Agent.cle_publique, func.count())
+            .group_by(Agent.cle_publique)
+            .having(func.count() > 1)
+        ).all()
+        if doublons:
+            agents = connexion.execute(
+                select(Agent.pseudonyme).where(
+                    Agent.cle_publique.in_([ligne[0] for ligne in doublons])
+                )
+            ).scalars()
+            raise RuntimeError(
+                "Clés publiques partagées par plusieurs agents (à corriger avant "
+                "le démarrage) : " + ", ".join(sorted(agents))
+            )
+        connexion.execute(
+            text(
+                f"CREATE UNIQUE INDEX {INDEX_CLE_PUBLIQUE_UNIQUE} "
+                f"ON {Agent.__tablename__} (cle_publique)"
+            )
+        )
+
+
 def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
+    assurer_cle_publique_unique(engine)
     colonnes_demande = {
         colonne["name"]
         for colonne in sa_inspect(engine).get_columns(DemandeValidation.__tablename__)

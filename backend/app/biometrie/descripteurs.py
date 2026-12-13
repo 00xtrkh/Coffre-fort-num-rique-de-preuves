@@ -72,7 +72,7 @@ def comparer_visage(gabarit: bytes, capture: bytes) -> float:
 
 
 def comparer_empreinte(gabarit: bytes, capture: bytes) -> float:
-    """Meilleur score ORB/RANSAC entre la capture et le gabarit, dans [0, 1]."""
+    """Meilleur score SourceAFIS entre la capture et le gabarit, dans [0, 1]."""
 
     descripteur = extraire_empreinte(capture)
     reference = deserialiser_empreinte(gabarit)

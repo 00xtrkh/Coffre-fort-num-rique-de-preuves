@@ -1,4 +1,12 @@
-"""Fusion des scores et décision d'accès (F2) sur les modalités réelles."""
+"""Fusion des scores et décision d'accès (F2) sur les modalités réelles.
+
+Règle « ET » (P1, Nissrin) : un accès n'est accordé que si
+  1. le score fusionné atteint AUTH_SEUIL,
+  2. ET le score visage atteint AUTH_MIN_VISAGE,
+  3. ET le score empreinte atteint AUTH_MIN_EMPREINTE.
+Ainsi, un vrai visage ne suffit plus si l'empreinte est celle d'une autre
+personne (et inversement). Les trois seuils sont calibrés par l'évaluation F9.
+"""
 
 import os
 from dataclasses import dataclass
@@ -16,10 +24,32 @@ class ResultatAuthentification:
     accepte: bool
     scores: dict[str, float]
     score_fusion: float
+    # Modalités dont le score est sous leur seuil minimal (vide si aucune).
+    modalites_insuffisantes: tuple[str, ...] = ()
 
 
 def seuil() -> float:
     return float(os.getenv("AUTH_SEUIL", "0.75"))
+
+
+def seuils_minimaux() -> dict[str, float]:
+    """Score minimal exigé pour chaque modalité (règle « ET »)."""
+    seuils = {}
+    for modalite in COMPARATEURS:
+        valeur = float(os.getenv(f"AUTH_MIN_{modalite}", "0"))
+        if not 0.0 <= valeur <= 1.0:
+            raise ValueError(f"AUTH_MIN_{modalite} doit être compris entre 0 et 1")
+        seuils[modalite] = valeur
+    return seuils
+
+
+def decider(scores: dict[str, float], score_fusion: float) -> tuple[bool, tuple[str, ...]]:
+    """Règle « ET » : seuil de fusion ET seuil minimal de chaque modalité."""
+    minimaux = seuils_minimaux()
+    insuffisantes = tuple(
+        modalite for modalite in COMPARATEURS if scores.get(modalite, 0.0) < minimaux[modalite]
+    )
+    return score_fusion >= seuil() and not insuffisantes, insuffisantes
 
 
 def _poids() -> dict[str, float]:
@@ -36,7 +66,7 @@ def _poids() -> dict[str, float]:
 def evaluer(
     gabarits: dict[str, bytes], captures: dict[str, bytes]
 ) -> ResultatAuthentification:
-    """Compare chaque modalité réelle puis fusionne les scores normalisés."""
+    """Compare chaque modalité réelle, fusionne les scores puis applique la règle « ET »."""
 
     scores: dict[str, float] = {}
     for modalite, comparer in COMPARATEURS.items():
@@ -49,8 +79,10 @@ def evaluer(
 
     poids = _poids()
     score_fusion = sum(scores[modalite] * poids[modalite] for modalite in COMPARATEURS)
+    accepte, insuffisantes = decider(scores, score_fusion)
     return ResultatAuthentification(
-        accepte=score_fusion >= seuil(),
+        accepte=accepte,
         scores=scores,
         score_fusion=score_fusion,
+        modalites_insuffisantes=insuffisantes,
     )

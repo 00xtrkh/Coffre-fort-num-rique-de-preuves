@@ -60,7 +60,7 @@ def test_depot_chiffre_et_recu() -> None:
         response = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
         )
 
     assert response.status_code == 201
@@ -88,7 +88,7 @@ def test_depot_refuse_un_role_non_deposant() -> None:
         response = client.post(
             "/preuves",
             headers=_entetes("AUDITEUR"),
-            files={"fichier": ("preuve.txt", b"contenu", "text/plain")},
+            files={"fichier": ("preuve.jpg", b"contenu", "image/jpeg")},
         )
 
     assert response.status_code == 403
@@ -101,21 +101,21 @@ def test_depot_refuse_type_vide_et_fichier_trop_volumineux() -> None:
         type_refuse = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("script.exe", b"not allowed", "application/x-msdownload")},
+            files={"fichier": ("document.txt", b"not allowed", "text/plain")},
         )
         vide = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("vide.txt", b"", "text/plain")},
+            files={"fichier": ("vide.png", b"", "image/png")},
         )
         trop_volumineux = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
             files={
                 "fichier": (
-                    "grand.bin",
+                    "grand.jpg",
                     b"x" * (MAX_TAILLE_PREUVE + 1),
-                    "application/octet-stream",
+                    "image/jpeg",
                 )
             },
         )
@@ -125,12 +125,25 @@ def test_depot_refuse_type_vide_et_fichier_trop_volumineux() -> None:
     assert trop_volumineux.status_code == 400
 
 
+def test_depot_accepte_un_pdf() -> None:
+    contenu = b"%PDF-1.4\npreuve de test"
+    with TestClient(app) as client:
+        response = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.pdf", contenu, "application/pdf")},
+        )
+
+    assert response.status_code == 201
+    assert response.json()["hash_sha256"] == hashlib.sha256(contenu).hexdigest()
+
+
 def test_depot_interdit_en_session_restreinte() -> None:
     with TestClient(app) as client:
         response = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT", PORTEE_CONSULTATION),
-            files={"fichier": ("preuve.txt", b"contenu", "text/plain")},
+            files={"fichier": ("preuve.jpg", b"contenu", "image/jpeg")},
         )
 
     assert response.status_code == 403
@@ -143,7 +156,7 @@ def test_liste_des_preuves_est_reservee_aux_roles_de_consultation() -> None:
         depot = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("liste.txt", contenu, "text/plain")},
+            files={"fichier": ("liste.jpg", contenu, "image/jpeg")},
         )
         liste = client.get("/preuves", headers=_entetes("ENQUETEUR"))
         refusee = client.get("/preuves", headers=_entetes("AUDITEUR"))
@@ -151,7 +164,7 @@ def test_liste_des_preuves_est_reservee_aux_roles_de_consultation() -> None:
     assert depot.status_code == 201
     assert liste.status_code == 200
     entree = next(item for item in liste.json() if item["id"] == depot.json()["id"])
-    assert entree["nom_fichier"] == "liste.txt"
+    assert entree["nom_fichier"] == "liste.jpg"
     assert entree["statut"] == "INTEGRE"
     assert entree["hash_sha256"] == hashlib.sha256(contenu).hexdigest()
     assert "chemin_fichier_chiffre" not in entree
@@ -179,7 +192,7 @@ def test_depot_est_annule_si_le_journal_est_indisponible(monkeypatch) -> None:
         response = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", b"preuve", "text/plain")},
+            files={"fichier": ("preuve.jpg", b"preuve", "image/jpeg")},
         )
 
     assert response.status_code == 503
@@ -199,7 +212,7 @@ def test_consultation_ne_renvoie_pas_le_contenu_si_audit_indisponible(
         depot = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
         )
     preuve_id = depot.json()["id"]
 
@@ -233,7 +246,7 @@ def test_statut_suspect_est_annule_si_alerte_non_journalisee(monkeypatch) -> Non
         depot = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
         )
     preuve_id = depot.json()["id"]
     with SessionLocal() as db:
@@ -274,7 +287,7 @@ def test_consultation_verifie_integrite_et_bloque_une_alteration() -> None:
         depot = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
         )
         preuve_id = depot.json()["id"]
         consultation = client.get(
@@ -324,7 +337,7 @@ def test_consultation_autorisee_en_session_restreinte() -> None:
         depot = client.post(
             "/preuves",
             headers=_entetes("DEPOSANT"),
-            files={"fichier": ("preuve.txt", contenu, "text/plain")},
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
         )
         preuve_id = depot.json()["id"]
         consultation = client.get(

@@ -9,6 +9,9 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..biometrie import charger_image
+from ..biometrie import visage as module_visage
+from ..biometrie.anti_usurpation import ModeleAntiUsurpationIndisponible, est_active
 from ..biometrie.erreurs import QualiteInsuffisante
 from ..decision.authentification import evaluer
 from ..securite.chiffrement import dechiffrer_gabarit
@@ -142,8 +145,36 @@ async def verifier(
     if not verifier_signature(agent.cle_publique, message, signature_bytes):
         _refuser(db, agent)
 
+    gabarits = _charger_gabarits(db, agent.id)
+    scores_precalcules = {}
+    # P3 : vérifier la capture signée avant d'émettre une session. MiniFASNet
+    # détecte les photos/rejeux; ArcFace reste responsable de reconnaître l'agent.
+    if est_active():
+        try:
+            image_visage = charger_image(captures["VISAGE"])
+            vivacite, descripteur_visage = module_visage.evaluer_vivant(image_visage)
+        except QualiteInsuffisante as exc:
+            _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Capture invalide"
+            ) from exc
+        except ModeleAntiUsurpationIndisponible as exc:
+            _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Détection du vivant indisponible",
+            ) from exc
+        if not vivacite.accepte:
+            _refuser(db, agent)
+        gabarit_visage = gabarits.get("VISAGE")
+        if gabarit_visage is not None:
+            similarite = module_visage.comparer(
+                module_visage.depuis_octets(gabarit_visage), descripteur_visage
+            )
+            scores_precalcules["VISAGE"] = (similarite + 1.0) / 2.0
+
     try:
-        resultat = evaluer(_charger_gabarits(db, agent.id), captures)
+        resultat = evaluer(gabarits, captures, scores_precalcules)
     except QualiteInsuffisante as exc:
         _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
         raise HTTPException(

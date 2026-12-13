@@ -9,6 +9,9 @@ def pytest_configure() -> None:
     # A repository-local .env may contain real secrets; tests always use their
     # own ephemeral values and never load that file.
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    # Ces tests couvrent F2/F7 sans classifier les captures de démonstration PAD.
+    # La configuration d'exécution (.env.example) garde P3 activé par défaut.
+    os.environ["FACE_LIVENESS_ENABLED"] = "false"
     # Les tests Aya ne doivent pas utiliser la base ou le stockage de production.
     os.environ["DATABASE_URL"] = "sqlite://"
     os.environ["PROOF_MASTER_KEY"] = base64.urlsafe_b64encode(os.urandom(32)).decode()

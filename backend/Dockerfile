@@ -25,6 +25,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
     && useradd --system --gid app --no-create-home app
 
 COPY app/ ./app/
+COPY models/ ./models/
 COPY tests/ ./tests/
 COPY scripts/ ./scripts/
 COPY evaluation/ ./evaluation/

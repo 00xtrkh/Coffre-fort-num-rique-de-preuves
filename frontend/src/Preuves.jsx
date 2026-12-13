@@ -124,11 +124,11 @@ export default function Preuves({ session }) {
           {peutDeposer && (
             <Card title="Déposer une preuve" icon="download" subtitle="Les fichiers acceptés sont chiffrés avant leur écriture sur le stockage.">
               <form ref={formulaireRef} className="f5-form" onSubmit={deposer}>
-                <Field label="Fichiers" htmlFor="preuve-fichier" hint="Sélectionnez un ou plusieurs fichiers (25 Mo chacun).">
+                <Field label="Fichiers" htmlFor="preuve-fichier" hint="Formats autorisés : JPG, PNG et PDF (5 Mo maximum par fichier).">
                   <input
                     id="preuve-fichier"
                     type="file"
-                    accept="application/octet-stream,application/pdf,image/jpeg,image/png,text/plain"
+                    accept="image/jpeg,image/png,application/pdf"
                     multiple
                     onChange={(event) => setFichiers(Array.from(event.target.files || []))}
                   />
@@ -137,6 +137,7 @@ export default function Preuves({ session }) {
                   <input
                     id="preuve-dossier"
                     type="file"
+                    accept="image/jpeg,image/png,application/pdf"
                     webkitdirectory=""
                     directory=""
                     multiple

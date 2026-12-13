@@ -61,15 +61,22 @@ def _classes():
             )
         try:
             import jpype
-            import jpype.imports  # noqa: F401  (active « from com... import ... »)
 
             if not jpype.isJVMStarted():
                 jpype.startJVM(classpath=jars, convertStrings=False)
-            from com.machinezoo.sourceafis import (  # type: ignore[import-not-found]
-                FingerprintImage,
-                FingerprintImageOptions,
-                FingerprintMatcher,
-                FingerprintTemplate,
+            # JClass évite le scanner de paquets jpype.imports, qui traite mal les
+            # URL de JAR quand le chemin Windows du projet contient des espaces.
+            FingerprintImage = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintImage"
+            )
+            FingerprintImageOptions = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintImageOptions"
+            )
+            FingerprintMatcher = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintMatcher"
+            )
+            FingerprintTemplate = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintTemplate"
             )
         except SourceAfisIndisponible:
             raise

@@ -6,13 +6,11 @@ from sqlalchemy.orm import Session
 from .database import Preuve
 from .fichiers import FichierPreuveError, chiffrer_fichier, dechiffrer_et_verifier
 
-MAX_TAILLE_PREUVE = 25 * 1024 * 1024
+MAX_TAILLE_PREUVE = 5 * 1024 * 1024
 TYPES_AUTORISES = {
-    "application/octet-stream",
-    "application/pdf",
     "image/jpeg",
     "image/png",
-    "text/plain",
+    "application/pdf",
 }
 
 

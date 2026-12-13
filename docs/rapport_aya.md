@@ -4,7 +4,7 @@
 
 ## Cas d’usage
 
-Un déposant authentifié sélectionne un ou plusieurs fichiers, ou un dossier dans le navigateur. L’interface transmet chaque fichier séparément à `POST /preuves`. L’API refuse les types MIME non autorisés, les fichiers vides et ceux qui dépassent 25 Mio. Elle calcule le SHA-256 du contenu, chiffre le fichier avec AES-256-GCM au moyen d’une clé de fichier aléatoire, puis chiffre cette clé avec `PROOF_MASTER_KEY`. La base conserve les métadonnées, le hash et la clé enveloppée; le disque reçoit le contenu chiffré. Le déposant reçoit l’identifiant, le nom et le hash de chaque preuve.
+Un déposant authentifié sélectionne un ou plusieurs fichiers JPG, PNG ou PDF, ou un dossier dans le navigateur. L’interface transmet chaque fichier séparément à `POST /preuves`. L’API refuse les autres types MIME, les fichiers vides et les fichiers qui dépassent 5 Mio. Elle calcule le SHA-256 du contenu, chiffre le fichier avec AES-256-GCM au moyen d’une clé de fichier aléatoire, puis chiffre cette clé avec `PROOF_MASTER_KEY`. La base conserve les métadonnées, le hash et la clé enveloppée; le disque reçoit le contenu chiffré. Le déposant reçoit l’identifiant, le nom et le hash de chaque preuve.
 
 Un déposant ou un enquêteur authentifié ouvre l’écran **Preuves**. La liste affiche les métadonnées et l’état de chaque élément. À la consultation, `GET /preuves/{id}` déchiffre le contenu, recalcule son SHA-256 et ne renvoie le fichier qu’après égalité avec le hash du dépôt. Une égalité valide crée l’événement `CONSULTATION`. Une erreur d’authentification GCM, un fichier absent ou un hash différent bloque la réponse, marque la preuve `SUSPECTE` et inscrit `ALERTE_INTEGRITE`. La liste affiche ensuite cette alerte et désactive son téléchargement.
 

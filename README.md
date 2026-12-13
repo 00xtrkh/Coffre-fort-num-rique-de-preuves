@@ -79,6 +79,8 @@ Depuis le dossier `backend`, lancez le test avec la commande suivante.
 
 L’écran d’authentification F2 se trouve dans `frontend/`. Il permet d’obtenir un défi, de capturer un visage (caméra ou fichier) et une empreinte, de signer le nonce avec la clé Ed25519 de l’agent via WebCrypto, puis d’afficher le JWT. La signature WebCrypto Ed25519 exige `localhost` ou HTTPS.
 
+P3 ajoute une vérification passive du vivant du visage par MiniFASNet-V2 (ONNX, CPU) avant ArcFace. Le modèle analyse la capture signée et distingue une présentation réelle des attaques. Il est complémentaire à la reconnaissance faciale et ne constitue pas une garantie contre toutes les attaques. Son seuil initial et ses limites sont décrits dans [`docs/detection_vivant.md`](docs/detection_vivant.md).
+
 En développement, démarrez le backend sur le port 8000 puis le frontend.
 
 ```bash
@@ -91,7 +93,7 @@ Ouvrez [http://localhost:5173](http://localhost:5173) : Vite redirige `/auth`, `
 
 ## Dépôt et consultation des preuves (F3/F4)
 
-Après connexion biométrique, ouvrez l’onglet **Preuves**. Un agent `DEPOSANT` en portée `COMPLETE` peut déposer un ou plusieurs fichiers ou sélectionner un dossier; chaque fichier est transmis séparément (25 Mio maximum). Les types acceptés sont `application/octet-stream`, PDF, JPEG, PNG et texte brut. Le reçu affiche le SHA-256 calculé au dépôt.
+Après connexion biométrique, ouvrez l’onglet **Preuves**. Un agent `DEPOSANT` en portée `COMPLETE` peut déposer un ou plusieurs fichiers JPG, PNG ou PDF, ou sélectionner un dossier; chaque fichier est transmis séparément (5 Mio maximum par fichier). Le reçu affiche le SHA-256 calculé au dépôt.
 
 Les rôles `DEPOSANT` et `ENQUETEUR` peuvent afficher la liste et consulter une preuve. Le serveur la déchiffre et compare son SHA-256 avant de la télécharger. Une différence bloque le téléchargement, inscrit `ALERTE_INTEGRITE` au journal et marque la preuve `SUSPECTE`. Une session F8 de portée `CONSULTATION` peut consulter, mais pas déposer.
 

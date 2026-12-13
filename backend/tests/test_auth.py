@@ -359,7 +359,12 @@ def test_succes_authentification_et_audit_sont_valides_ensemble(
         api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
     )
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
 
     with TestClient(app) as client:
         defi = _defi(client, agent)
@@ -379,7 +384,12 @@ def test_echec_audit_annule_la_reinitialisation_des_compteurs_auth(
         api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
     )
     with SessionLocal() as db:
-        agent, cle, visage, empreinte = _seed_agent(db, avec_gabarits=False)
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
         agent_id = agent.id
         db.execute(
             update(Agent)
@@ -402,3 +412,68 @@ def test_echec_audit_annule_la_reinitialisation_des_compteurs_auth(
     assert response.status_code == 503
     assert _echecs(agent_id) == 2
     assert "AUTH_OK" not in _actions(agent_id)
+
+
+def test_p3_refuse_une_capture_classee_comme_attaque(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "est_active", lambda: True)
+    monkeypatch.setattr(
+        api_auth.module_visage,
+        "evaluer_vivant",
+        lambda _: (SimpleNamespace(accepte=False), None),
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 401
+    assert _actions(agent.id) == ["AUTH_REFUS"]
+
+
+def test_p3_laisse_passer_un_visage_reel_et_reutilise_son_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    import numpy as np
+
+    scores_transmis = []
+    monkeypatch.setattr(api_auth, "est_active", lambda: True)
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {"VISAGE": b"gabarit"})
+    monkeypatch.setattr(api_auth.module_visage, "depuis_octets", lambda _: np.ones(512))
+    monkeypatch.setattr(api_auth.module_visage, "comparer", lambda *_: 0.8)
+    monkeypatch.setattr(
+        api_auth.module_visage,
+        "evaluer_vivant",
+        lambda _: (SimpleNamespace(accepte=True), np.ones(512)),
+    )
+
+    def accepter(gabarits, captures, scores_precalcules):
+        scores_transmis.append(scores_precalcules)
+        return SimpleNamespace(accepte=True)
+
+    monkeypatch.setattr(api_auth, "evaluer", accepter)
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 200, response.text
+    assert scores_transmis == [{"VISAGE": 0.9}]
+    assert _actions(agent.id) == ["AUTH_OK"]

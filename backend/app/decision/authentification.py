@@ -64,12 +64,21 @@ def _poids() -> dict[str, float]:
 
 
 def evaluer(
-    gabarits: dict[str, bytes], captures: dict[str, bytes]
+    gabarits: dict[str, bytes],
+    captures: dict[str, bytes],
+    scores_precalcules: dict[str, float] | None = None,
 ) -> ResultatAuthentification:
-    """Compare chaque modalité réelle, fusionne les scores puis applique la règle « ET »."""
+    """Compare les modalités, fusionne les scores puis applique la règle « ET ».
+
+    Une modalité déjà analysée peut fournir son score, évitant de relancer ArcFace.
+    """
 
     scores: dict[str, float] = {}
+    scores_precalcules = scores_precalcules or {}
     for modalite, comparer in COMPARATEURS.items():
+        if modalite in scores_precalcules:
+            scores[modalite] = scores_precalcules[modalite]
+            continue
         gabarit = gabarits.get(modalite)
         capture = captures.get(modalite)
         if gabarit is None or capture is None:

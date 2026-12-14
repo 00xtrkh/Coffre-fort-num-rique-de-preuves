@@ -26,6 +26,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt \
 
 COPY app/ ./app/
 COPY models/ ./models/
+COPY pytest.ini ./pytest.ini
 COPY tests/ ./tests/
 COPY scripts/ ./scripts/
 COPY evaluation/ ./evaluation/

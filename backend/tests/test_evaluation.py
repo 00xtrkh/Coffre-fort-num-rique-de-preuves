@@ -99,9 +99,19 @@ def test_seuil_mesure_est_le_seuil_utilise():
     """E2E F9 : la configuration livrée (.env.example) reprend les valeurs mesurées."""
     if not RESULTATS.exists():
         pytest.skip("Évaluation pas encore lancée (evaluation/resultats/metriques.json absent)")
+    env_exemple = next(
+        (
+            base / ".env.example"
+            for base in (Path(__file__).resolve().parents[2], Path(__file__).resolve().parents[1])
+            if (base / ".env.example").exists()
+        ),
+        None,
+    )
+    if env_exemple is None:
+        pytest.skip(".env.example absent de l'image Docker (vérifié sur l'hôte et en CI)")
     configuration = json.loads(RESULTATS.read_text(encoding="utf-8"))["configuration"]
     env = {}
-    for ligne in (RACINE / ".env.example").read_text(encoding="utf-8").splitlines():
+    for ligne in env_exemple.read_text(encoding="utf-8").splitlines():
         if "=" in ligne and not ligne.lstrip().startswith("#"):
             cle, valeur = ligne.split("=", 1)
             env[cle.strip()] = valeur.strip()

@@ -345,8 +345,59 @@ def test_capture_invalide_ne_compte_pas_comme_echec() -> None:
         )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Capture invalide"
+    detail = response.json()["detail"]
+    assert detail.startswith("Capture invalide")
+    assert "VISAGE" in detail
     assert _echecs(agent.id) == 0
+
+
+def test_nonce_consomme_meme_apres_capture_invalide() -> None:
+    with SessionLocal() as db:
+        agent, cle, _, _ = _seed_agent(db, avec_gabarits=False)
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        signature = _signer(
+            cle, defi["nonce"], b"pas une image", b"pas une image"
+        )
+        premiere = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": agent.id,
+                "nonce": defi["nonce"],
+                "signature": signature,
+            },
+            files=_fichiers(b"pas une image", b"pas une image"),
+        )
+        seconde = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": agent.id,
+                "nonce": defi["nonce"],
+                "signature": signature,
+            },
+            files=_fichiers(b"pas une image", b"pas une image"),
+        )
+
+    assert premiere.status_code == 400
+    assert seconde.status_code == 401
+    assert "AUTH_REJEU" in _actions(agent.id)
+    assert _echecs(agent.id) == 0
+
+
+def test_evaluer_prefixe_la_modalite_en_erreur(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.biometrie.erreurs import QualiteInsuffisante
+    from app.decision import authentification
+
+    def echec_visage(gabarit: bytes, capture: bytes) -> float:
+        raise QualiteInsuffisante("Aucun visage détecté")
+
+    monkeypatch.setitem(authentification.COMPARATEURS, "VISAGE", echec_visage)
+    with pytest.raises(QualiteInsuffisante, match="VISAGE.*Aucun visage"):
+        authentification.evaluer(
+            {"VISAGE": b"g", "EMPREINTE": b"e"},
+            {"VISAGE": b"c", "EMPREINTE": b"c"},
+        )
 
 
 def test_succes_authentification_et_audit_sont_valides_ensemble(

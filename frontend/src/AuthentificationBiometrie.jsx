@@ -73,7 +73,9 @@ export default function AuthentificationBiometrie({ onSession }) {
   async function activerCamera() {
     setErreur("");
     try {
-      const flux = await navigator.mediaDevices.getUserMedia({ video: true });
+      const flux = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
       fluxRef.current = flux;
       if (videoRef.current) {
         videoRef.current.srcObject = flux;
@@ -88,7 +90,9 @@ export default function AuthentificationBiometrie({ onSession }) {
   function capturerVisage() {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) return;
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
       if (blob) {
@@ -101,6 +105,7 @@ export default function AuthentificationBiometrie({ onSession }) {
     setErreur("");
     setResultat(null);
     setOccupe(true);
+    let requeteEnvoyee = false;
     try {
       if (!nonce) throw new Error("Obtenez d'abord un défi.");
       if (!visage) throw new Error("Fournissez une capture du visage.");
@@ -123,6 +128,7 @@ export default function AuthentificationBiometrie({ onSession }) {
       formulaire.append("visage", visage);
       formulaire.append("empreinte", empreinte);
 
+      requeteEnvoyee = true;
       const reponse = await fetch("/auth/verifier", {
         method: "POST",
         body: formulaire,
@@ -142,7 +148,14 @@ export default function AuthentificationBiometrie({ onSession }) {
       setNonce("");
       setDefiEtat("");
     } catch (error) {
-      setErreur(error.message);
+      if (requeteEnvoyee) {
+        // Le nonce est consommé dès qu'une requête est parvenue au serveur.
+        setNonce("");
+        setDefiEtat("");
+        setErreur(`${error.message} — obtenez un nouveau défi pour réessayer.`);
+      } else {
+        setErreur(error.message);
+      }
     } finally {
       setOccupe(false);
     }
@@ -207,7 +220,7 @@ export default function AuthentificationBiometrie({ onSession }) {
                     </div>
                   )}
                 </div>
-                <canvas ref={canvasRef} width={256} height={256} hidden />
+                <canvas ref={canvasRef} hidden />
                 <div className="row">
                   <Button variant="secondary" size="sm" onClick={activerCamera}>
                     Caméra
@@ -224,6 +237,9 @@ export default function AuthentificationBiometrie({ onSession }) {
                     if (fichier) majVisage(fichier);
                   }}
                 />
+                <p className="field-hint">
+                  Visage net et lumineux, assez proche de la caméra.
+                </p>
               </div>
 
               <div className={`capture-tile ${empreinte ? "fourni" : ""}`}>
@@ -240,6 +256,9 @@ export default function AuthentificationBiometrie({ onSession }) {
                     setEmpreinte(event.target.files?.[0] || null)
                   }
                 />
+                <p className="field-hint">
+                  Image nette et contrastée (même doigt qu'à l'enrôlement).
+                </p>
               </div>
             </div>
 

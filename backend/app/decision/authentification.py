@@ -12,6 +12,7 @@ import os
 from dataclasses import dataclass
 
 from ..biometrie.descripteurs import comparer_empreinte, comparer_visage
+from ..biometrie.erreurs import QualiteInsuffisante
 
 COMPARATEURS = {
     "VISAGE": comparer_visage,
@@ -84,7 +85,10 @@ def evaluer(
         if gabarit is None or capture is None:
             scores[modalite] = 0.0
             continue
-        scores[modalite] = comparer(gabarit, capture)
+        try:
+            scores[modalite] = comparer(gabarit, capture)
+        except QualiteInsuffisante as exc:
+            raise QualiteInsuffisante(f"{modalite} : {exc}") from exc
 
     poids = _poids()
     score_fusion = sum(scores[modalite] * poids[modalite] for modalite in COMPARATEURS)

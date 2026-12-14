@@ -1,6 +1,7 @@
 """Routes F2 : authentification biométrique 1:1, anti-rejeu et JWT."""
 
 import base64
+import logging
 from datetime import datetime
 from typing import Annotated
 
@@ -27,6 +28,8 @@ from ..stockage.database import Agent, GabaritBiometrique, get_db
 from ..stockage.journal_service import journaliser
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+logger = logging.getLogger(__name__)
 
 MESSAGE_GENERIQUE = "Authentification refusée"
 
@@ -130,6 +133,7 @@ async def verifier(
         _refuser(db, agent)
 
     if not consommer_defi(db, agent.id, nonce_bytes):
+        logger.warning("Nonce inconnu, expiré ou rejoué pour l'agent %s", agent.id)
         _journaliser_echec(db, agent, "AUTH_REJEU", incrementer=False)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
@@ -143,6 +147,7 @@ async def verifier(
         nonce_bytes, captures["VISAGE"], captures["EMPREINTE"]
     )
     if not verifier_signature(agent.cle_publique, message, signature_bytes):
+        logger.warning("Signature Ed25519 invalide pour l'agent %s", agent.id)
         _refuser(db, agent)
 
     gabarits = _charger_gabarits(db, agent.id)
@@ -154,17 +159,28 @@ async def verifier(
             image_visage = charger_image(captures["VISAGE"])
             vivacite, descripteur_visage = module_visage.evaluer_vivant(image_visage)
         except QualiteInsuffisante as exc:
+            logger.warning("Capture visage invalide pour l'agent %s : %s", agent.id, exc)
             _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail="Capture invalide"
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Capture invalide (VISAGE : {exc})",
             ) from exc
         except ModeleAntiUsurpationIndisponible as exc:
+            logger.warning(
+                "Détection du vivant indisponible pour l'agent %s : %s", agent.id, exc
+            )
             _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Détection du vivant indisponible",
             ) from exc
         if not vivacite.accepte:
+            logger.warning(
+                "Détection du vivant refusée pour l'agent %s (score=%s, seuil=%s)",
+                agent.id,
+                getattr(vivacite, "score_vivant", "?"),
+                getattr(vivacite, "seuil_vivant", "?"),
+            )
             _refuser(db, agent)
         gabarit_visage = gabarits.get("VISAGE")
         if gabarit_visage is not None:
@@ -176,12 +192,19 @@ async def verifier(
     try:
         resultat = evaluer(gabarits, captures, scores_precalcules)
     except QualiteInsuffisante as exc:
+        logger.warning("Capture invalide pour l'agent %s : %s", agent.id, exc)
         _journaliser_echec(db, agent, "AUTH_REFUS", incrementer=False)
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Capture invalide"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Capture invalide ({exc})",
         ) from exc
 
     if not resultat.accepte:
+        logger.warning(
+            "Scores biométriques insuffisants pour l'agent %s (modalités=%s)",
+            agent.id,
+            getattr(resultat, "modalites_insuffisantes", ()),
+        )
         _refuser(db, agent)
 
     reinitialiser_echecs(db, agent, commit=False)

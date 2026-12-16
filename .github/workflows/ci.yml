@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: backend/lib/sourceafis
-          key: sourceafis-3.18.1-v1
+          key: sourceafis-3.18.1-${{ hashFiles('backend/scripts/installer_sourceafis.py') }}
 
       - name: Install SourceAFIS
         run: python scripts/installer_sourceafis.py

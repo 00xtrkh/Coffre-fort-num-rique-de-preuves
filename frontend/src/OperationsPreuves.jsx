@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { operationsPreuvesApi as api } from "./operationsPreuvesApi.js";
+import { peutDemanderF5 } from "./operationsPreuvesPolicy.js";
 import { Alert, Badge, Button, Card, Field, Icon, Stepper } from "./Ui.jsx";
 
 const ONGLETS = [
@@ -111,7 +112,7 @@ export default function OperationsPreuves({ session }) {
 
   const complete = Boolean(session?.jeton && session?.charge?.portee === "COMPLETE");
   const roleOperation = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
-  const roleDemande = session?.role === "ENQUETEUR";
+  const roleDemande = peutDemanderF5(session?.role);
   const roleDecision = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
   const roleLectureFile = ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role);
 
@@ -268,7 +269,7 @@ export default function OperationsPreuves({ session }) {
 
           {!initialisation && onglet === "demande" && (
             <Card title="Nouvelle demande" icon="lock" subtitle="Votre identité est tirée du jeton de session.">
-              {!roleDemande ? <Alert tone="warning">Seuls les enquêteurs peuvent créer une demande de transfert ou d’export. Le rôle {session?.role || "courant"} n’est pas autorisé à en créer.</Alert> : preuves.length === 0 ? <Alert tone="info">Aucune preuve intégrée détenue par votre compte.</Alert> : (
+              {!roleDemande ? <Alert tone="warning">Seuls les déposants et enquêteurs détenteurs d’une preuve peuvent créer une demande de transfert ou d’export. Le rôle {session?.role || "courant"} n’est pas autorisé à en créer.</Alert> : preuves.length === 0 ? <Alert tone="info">Aucune preuve intégrée détenue par votre compte.</Alert> : (
                 <form className="f5-form" onSubmit={creer}>
                   <Field label="Opération" htmlFor="f5-type">
                     <select id="f5-type" value={type} onChange={(event) => { setType(event.target.value); setConfirmation(false); }}>

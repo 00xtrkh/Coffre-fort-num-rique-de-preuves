@@ -4,7 +4,7 @@ F5 ajoute un cycle demande → décision par un second agent → exécution. La 
 
 ## Acteurs et autorisations
 
-- Seuls les agents actifs `ENQUETEUR`, avec une portée JWT `COMPLETE`, peuvent créer une demande de transfert ou d'export. Les agents actifs `DEPOSANT` et `ENQUETEUR` peuvent exécuter leurs demandes approuvées s'ils sont toujours détenteurs de la preuve.
+- Les agents actifs `DEPOSANT` et `ENQUETEUR`, avec une portée JWT `COMPLETE`, peuvent créer une demande de transfert ou d'export uniquement pour une preuve dont ils sont le détenteur actuel. Les mêmes rôles peuvent exécuter leurs demandes approuvées s'ils en sont toujours détenteurs.
 - Les agents actifs `DEPOSANT` et `ENQUETEUR`, avec une portée `COMPLETE`, peuvent consulter la file des demandes en attente, les approuver ou les refuser. L'auto-approbation reste interdite.
 - `AUDITEUR` et `ADMINISTRATEUR` conservent les droits de consultation globale existants, mais ne peuvent ni créer, ni approuver, ni refuser une demande F5.
 - L'approbateur est distinct du demandeur. Le rôle présent dans le JWT est recoupé avec le rôle et le statut actuels de l'agent en base.
@@ -16,7 +16,7 @@ F5 ajoute un cycle demande → décision par un second agent → exécution. La 
 
 Les statuts sont `EN_ATTENTE`, `APPROUVEE`, `REFUSEE`, `EXECUTEE`, `EXPIREE` et `ECHEC`.
 
-1. Le demandeur fournit une preuve, un motif et, pour un transfert, un destinataire. Son identité vient du JWT.
+1. Le déposant détenteur ou l'enquêteur détenteur fournit une preuve, un motif et, pour un transfert, un destinataire. La preuve doit être intégrée et son détenteur actuel doit correspondre à l'identité issue du JWT. Après un transfert approuvé vers un enquêteur, celui-ci devient le détenteur et peut ensuite déposer une demande F5 pour cette preuve.
 2. Une demande reste `EN_ATTENTE`; aucun transfert ni export n'est encore possible.
 3. Un autre déposant ou enquêteur approuve ou refuse. Le motif du refus est obligatoire.
 4. Après approbation, le demandeur déclenche séparément l'exécution. La demande est mise à jour par une condition SQL sur son statut courant, ce qui empêche une seconde décision ou exécution.
@@ -39,8 +39,8 @@ Toutes les routes ci-dessous exigent un Bearer JWT de portée `COMPLETE`.
 | `GET` | `/operations-preuves/tableau-de-bord` | Résumé des demandes visibles |
 | `GET` | `/operations-preuves/preuves` | Preuves intégrées détenues par le demandeur |
 | `GET` | `/operations-preuves/destinataires` | Agents actifs éligibles au transfert |
-| `POST` | `/operations-preuves/transferts` | Demande de transfert par `ENQUETEUR` (`preuve_id`, `destinataire_id`, `motif`) |
-| `POST` | `/operations-preuves/exports` | Demande d'export par `ENQUETEUR` (`preuve_id`, `motif`) |
+| `POST` | `/operations-preuves/transferts` | Demande de transfert par un `DEPOSANT` ou `ENQUETEUR` détenteur (`preuve_id`, `destinataire_id`, `motif`) |
+| `POST` | `/operations-preuves/exports` | Demande d'export par un `DEPOSANT` ou `ENQUETEUR` détenteur (`preuve_id`, `motif`) |
 | `GET` | `/operations-preuves/demandes` | Historique pour les agents concernés; vue globale en lecture seule pour auditeurs/administrateurs |
 | `GET` | `/operations-preuves/demandes/en-attente` | File consultable par les déposants/enquêteurs décideurs et par les auditeurs/administrateurs en lecture seule |
 | `GET` | `/operations-preuves/demandes/{id}` | Détail dans le périmètre de l'agent |

@@ -21,7 +21,9 @@ from .journal_service import journaliser
 
 ROLES_OPERATION = ("DEPOSANT", "ENQUETEUR")
 # Les droits de demande et d'exécution sont distincts.
-ROLES_DEMANDE = ("ENQUETEUR",)
+# Tout détenteur actif peut demander une opération sur sa preuve, quel que soit
+# son rôle opérationnel. La vérification du détenteur reste faite en base.
+ROLES_DEMANDE = ROLES_OPERATION
 # La nouvelle règle F5 autorise ces rôles à prendre une décision.
 ROLES_DECISION = ("DEPOSANT", "ENQUETEUR")
 # Ces rôles conservent uniquement les droits de consultation globale déjà présents.

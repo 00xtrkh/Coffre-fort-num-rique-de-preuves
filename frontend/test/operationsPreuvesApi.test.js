@@ -2,8 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { operationsPreuvesApi } from "../src/operationsPreuvesApi.js";
+import { peutDemanderF5 } from "../src/operationsPreuvesPolicy.js";
 
 const session = { jeton: "jwt-de-test" };
+
+test("l’interface autorise les demandes F5 aux déposants et enquêteurs détenteurs", () => {
+  assert.equal(peutDemanderF5("DEPOSANT"), true);
+  assert.equal(peutDemanderF5("ENQUETEUR"), true);
+  assert.equal(peutDemanderF5("AUDITEUR"), false);
+  assert.equal(peutDemanderF5("ADMINISTRATEUR"), false);
+});
 
 test("une demande transfère le motif et les identifiants métier avec le JWT", async () => {
   let requete;

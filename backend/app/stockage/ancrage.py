@@ -141,10 +141,26 @@ def charger_cles_publiques_ancrage() -> dict[str, bytes]:
     return cles
 
 
+def valider_cles_publiques_ancrage() -> dict[str, bytes]:
+    """Vérifie que la clé publique active d'ancrage est disponible.
+
+    Le backend n'a besoin que des clés publiques pour vérifier les ancrages ;
+    la clé privée reste réservée au worker d'ancrage.
+    """
+    cles = charger_cles_publiques_ancrage()
+    identifiant = identifiant_cle_ancrage()
+    if identifiant not in cles:
+        raise ValueError(
+            "Configurez JOURNAL_ANCHOR_VERIFYING_KEY (ou "
+            "JOURNAL_ANCHOR_VERIFYING_KEYS) pour la clé active d'ancrage."
+        )
+    return cles
+
+
 def valider_configuration_ancrage() -> None:
-    """Échoue tôt si la clé de signature ou le registre de confiance est invalide."""
+    """Échoue tôt côté worker si la clé privée ou le registre est invalide."""
     _cle_privee()
-    charger_cles_publiques_ancrage()
+    valider_cles_publiques_ancrage()
 
 
 def _canonique(valeur: dict[str, object]) -> bytes:

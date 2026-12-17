@@ -93,7 +93,7 @@ async def _lire_captures(fichiers: list[UploadFile], nom: str) -> list:
         )
     images = []
     for numero, fichier in enumerate(fichiers, start=1):
-        contenu = await fichier.read()
+        contenu = await fichier.read(TAILLE_MAX_IMAGE + 1)
         if len(contenu) > TAILLE_MAX_IMAGE:
             raise HTTPException(
                 status_code=413,
@@ -181,7 +181,9 @@ async def enroler_agent(
         db.add(agent)
         db.flush()
         for modalite, gabarit in gabarits.items():
-            chiffre, iv = chiffrer_gabarit(gabarit)  # AES-256-GCM, IV unique
+            chiffre, iv = chiffrer_gabarit(
+                gabarit, agent.id, modalite
+            )  # AES-256-GCM, IV unique
             db.add(
                 GabaritBiometrique(
                     id=str(uuid.uuid4()),

@@ -8,6 +8,7 @@ Ainsi, un vrai visage ne suffit plus si l'empreinte est celle d'une autre
 personne (et inversement). Les trois seuils sont calibrés par l'évaluation F9.
 """
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -30,14 +31,26 @@ class ResultatAuthentification:
 
 
 def seuil() -> float:
-    return float(os.getenv("AUTH_SEUIL", "0.75"))
+    """Seuil de fusion calibré par F9 ; jamais de repli permissif à 0,75."""
+    return float(os.getenv("AUTH_SEUIL", "0.348"))
+
+
+SEUILS_MINIMAUX_DEFAUT = {"VISAGE": 0.6683, "EMPREINTE": 0.2124}
 
 
 def seuils_minimaux() -> dict[str, float]:
-    """Score minimal exigé pour chaque modalité (règle « ET »)."""
+    """Score minimal exigé pour chaque modalité (règle « ET »).
+
+    En l'absence de variable d'environnement, les valeurs calibrées sont
+    utilisées : la règle « ET » n'est donc jamais désactivée silencieusement.
+    """
     seuils = {}
     for modalite in COMPARATEURS:
-        valeur = float(os.getenv(f"AUTH_MIN_{modalite}", "0"))
+        valeur = float(
+            os.getenv(
+                f"AUTH_MIN_{modalite}", str(SEUILS_MINIMAUX_DEFAUT[modalite])
+            )
+        )
         if not 0.0 <= valeur <= 1.0:
             raise ValueError(f"AUTH_MIN_{modalite} doit être compris entre 0 et 1")
         seuils[modalite] = valeur
@@ -58,8 +71,10 @@ def _poids() -> dict[str, float]:
         modalite: float(os.getenv(f"AUTH_POIDS_{modalite}", "0.5"))
         for modalite in COMPARATEURS
     }
+    if any(not math.isfinite(valeur) or valeur < 0 for valeur in poids.values()):
+        raise ValueError("Les poids de fusion doivent être finis et positifs ou nuls")
     total = sum(poids.values())
-    if total <= 0:
+    if not math.isfinite(total) or total <= 0:
         raise ValueError("Les poids de fusion doivent être positifs")
     return {modalite: valeur / total for modalite, valeur in poids.items()}
 

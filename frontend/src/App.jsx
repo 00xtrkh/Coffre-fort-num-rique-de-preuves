@@ -5,13 +5,15 @@ import Enrolement from "./Enrolement.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
 import OperationsPreuves from "./OperationsPreuves.jsx";
 import AuditVerification from "./AuditVerification.jsx";
+import PortailAgent from "./PortailAgent.jsx";
 import Preuves from "./Preuves.jsx";
 import { Icon } from "./Ui.jsx";
 
 const PAGES = [
   { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
+  { id: "portail", titre: "Portail agent", icone: "key" },
   { id: "enrolement", titre: "Enrôlement", icone: "user" },
-  { id: "degrade", titre: "Mode dégradé", icone: "key" },
+  { id: "degrade", titre: "Mode dégradé", icone: "lock" },
   { id: "preuves", titre: "Preuves", icone: "shield" },
   { id: "f5", titre: "Transfert & export", icone: "download" },
 ];
@@ -102,6 +104,8 @@ export default function App() {
         <div className="content">
           {onglet === "biometrie" ? (
             <AuthentificationBiometrie onSession={setSession} />
+          ) : onglet === "portail" ? (
+            <PortailAgent />
           ) : onglet === "enrolement" ? (
             <Enrolement session={session} />
           ) : onglet === "degrade" ? (

@@ -65,7 +65,7 @@ Set-Location .\backend
 - Documentation Swagger [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 - Vérification de l’API [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
 
-`GET /health` renvoie le statut HTTP `200` et le JSON `{"status":"ok"}`. Cette route vérifie uniquement que l’application FastAPI répond.
+`GET /health` renvoie le statut HTTP `200` et le JSON `{"status":"ok"}`. Si `FACE_LIVENESS_ENABLED=false`, la réponse ajoute un champ `avertissement` pour signaler que le contrôle du vivant est désactivé (configuration de démonstration). Cette route vérifie uniquement que l’application FastAPI répond.
 
 ## Tests
 
@@ -145,6 +145,10 @@ docker compose exec backend python -m scripts.configurer_acces_alternatif --agen
 
 Paramètres : `AUTH_ALTERNE_TTL_DEMANDE` (600 s), `AUTH_ALTERNE_DUREE_JETON` (120 s) et `AUTH_ALTERNE_QUOTA` (1 session par demande).
 
+Les secrets TOTP sont chiffrés avec `ALTERNATIVE_MASTER_KEY` (distincte des clés des preuves et des gabarits) et liés à l’agent par données associées (AAD). Chaque code TOTP est à usage unique par agent : le backend mémorise le dernier pas de 30 s accepté (`acces_alternatif.dernier_pas_totp`, colonne ajoutée automatiquement par `init_db()` sur une base existante) et refuse le rejeu d’un même code même avec un nouveau défi. La fenêtre de tolérance reste de ±1 pas (30 s) pour absorber une dérive d’horloge.
+
+Les routes sensibles (F1 à F5 et F8) appliquent une limitation de débit en mémoire, par adresse cliente (`X-Real-IP` derrière Nginx) et par identifiant d’agent selon la route. Les seuils se règlent avec `RATE_LIMIT_<PORTEE>_MAX` et `RATE_LIMIT_<PORTEE>_FENETRE` (secondes ; une valeur `MAX` nulle ou négative désactive la limite) ; un dépassement renvoie `429` avec l’en-tête `Retry-After`. Le limiteur suppose un seul processus backend, comme dans Compose.
+
 ## Versions de référence
 
 | Composant | Version |
@@ -178,7 +182,19 @@ notepad .env
 
 Renseignez `POSTGRES_DB`, `POSTGRES_USER` et un mot de passe local distinct de la valeur d’exemple dans `POSTGRES_PASSWORD`. Compose lit le fichier `.env`, que Git ignore, et transmet ces trois valeurs au service `db`. L’image PostgreSQL s’en sert pour initialiser la base et le compte quand le volume est vide. Modifier `.env` par la suite ne change pas les identifiants d’une base déjà initialisée.
 
-F6 exige deux graines Ed25519 différentes : `JOURNAL_SIGNING_KEY` pour signer les entrées et `JOURNAL_ANCHOR_SIGNING_KEY` pour signer les ancrages. Générez chacune séparément (`py -3.14 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`) et placez-les dans `.env`. Ne réutilisez pas la même graine. Le backend et le worker refusent de démarrer si ces clés ou leurs identifiants sont invalides. Pour une base créée avant F6, suivez d'abord l'aperçu et la migration non destructive de [docs/journalisation.md](docs/journalisation.md).
+Le backend et le worker valident les clés au démarrage et refusent une configuration incomplète ou réutilisée :
+
+- **Chiffrement** : `PROOF_MASTER_KEY` (preuves), `BIOMETRIC_MASTER_KEY` (gabarits) et `ALTERNATIVE_MASTER_KEY` (secrets TOTP F8) sont trois clés AES-256 distinctes de 32 octets en base64 URL-safe. `JWT_SECRET` doit compter au moins 32 caractères.
+- **Journal et ancrage** : `JOURNAL_SIGNING_KEY` et `JOURNAL_ANCHOR_SIGNING_KEY` sont deux graines Ed25519 différentes. Générez chacune séparément (`py -3.14 -c "import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"`) et placez-les dans `.env` avec leurs identifiants `JOURNAL_SIGNING_KEY_ID` et `JOURNAL_ANCHOR_SIGNING_KEY_ID`.
+- **Clés publiques de vérification** : `JOURNAL_VERIFYING_KEY` et `JOURNAL_ANCHOR_VERIFYING_KEY` sont les clés publiques Ed25519 (32 octets base64 URL-safe) correspondant aux deux graines. Dérivez-les depuis `.env` avec la commande indiquée dans `.env.example`, ou par exemple pour le journal :
+
+```powershell
+.\.venv\Scripts\python.exe -c "import base64, os; from dotenv import load_dotenv; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey as K; from cryptography.hazmat.primitives import serialization as S; load_dotenv(); k=K.from_private_bytes(base64.urlsafe_b64decode(os.environ['JOURNAL_SIGNING_KEY'])); print(base64.urlsafe_b64encode(k.public_key().public_bytes(S.Encoding.Raw, S.PublicFormat.Raw)).decode())"
+```
+
+  Remplacez `JOURNAL_SIGNING_KEY` par `JOURNAL_ANCHOR_SIGNING_KEY` pour la clé publique d’ancrage. Pour une rotation, utilisez les registres JSON `JOURNAL_VERIFYING_KEYS` et `JOURNAL_ANCHOR_VERIFYING_KEYS` et conservez les anciennes clés publiques.
+
+Le service `backend` monte le volume `audit_anchors` en lecture seule et Compose neutralise sa variable `JOURNAL_ANCHOR_SIGNING_KEY` : il vérifie les ancrages avec les clés publiques sans détenir la clé privée d’ancrage. Le worker `audit-anchor-worker` ne reçoit que les identifiants PostgreSQL, la clé privée d’ancrage, les clés publiques de vérification du journal et les réglages d’ancrage ; il ne reçoit ni `JWT_SECRET`, ni clés AES, ni clé privée du journal. Pour une base créée avant F6, suivez d'abord l'aperçu et la migration non destructive de [docs/journalisation.md](docs/journalisation.md).
 
 Validez la configuration, construisez l’image du backend et démarrez les services en attendant que les deux contrôles de santé réussissent.
 
@@ -200,7 +216,7 @@ docker compose exec backend python -m pytest -p no:cacheprovider
 
 Le worker `audit-anchor-worker` écrit périodiquement sur le volume distinct `audit_anchors`. Consultez son état avec `docker compose ps audit-anchor-worker`; déclenchez un point manuel avec `docker compose exec backend python -m scripts.ancrer_journal`.
 
-`GET /health` vérifie uniquement que FastAPI répond. Compose attend que PostgreSQL accepte les connexions TCP avant de démarrer le backend; les opérations F2 à F6 utilisent ce PostgreSQL.
+`GET /health` vérifie uniquement que FastAPI répond (avec un éventuel champ `avertissement` si `FACE_LIVENESS_ENABLED=false`). Compose attend que PostgreSQL accepte les connexions TCP avant de démarrer le backend; les opérations F2 à F6 utilisent ce PostgreSQL.
 
 ### Connexion à PostgreSQL
 

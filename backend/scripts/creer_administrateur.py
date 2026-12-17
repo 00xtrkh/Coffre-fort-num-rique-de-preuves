@@ -79,7 +79,7 @@ def creer_administrateur(chemin_visage: Path, chemin_empreinte: Path, pseudonyme
         db.add(agent)
         db.flush()
         for modalite, gabarit in gabarits.items():
-            chiffre, iv = chiffrer_gabarit(gabarit)
+            chiffre, iv = chiffrer_gabarit(gabarit, agent.id, modalite)
             db.add(
                 GabaritBiometrique(
                     id=str(uuid.uuid4()),

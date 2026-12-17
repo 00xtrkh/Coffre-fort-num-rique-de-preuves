@@ -3,14 +3,30 @@
 L'administrateur, authentifié par biométrie (F2), inscrit un nouvel agent :
 captures du visage et de l'empreinte, clé publique Ed25519, rôle.
 
+La paire de clés Ed25519 est générée **par l'agent sur son propre poste**, dans
+l'onglet **Portail agent**. La graine privée ne quitte jamais le navigateur de
+l'agent ; l'administrateur ne reçoit que la clé publique.
+
 ## Parcours
 
-1. L'administrateur ouvre l'onglet **Enrôlement** (réservé au rôle `ADMINISTRATEUR`).
-2. Il saisit un **pseudonyme** (jamais le nom réel), le **rôle** et, si besoin, une date de fin d'habilitation.
-3. Il fournit **1 à 3 captures** du visage (caméra ou fichier) et **1 à 3 images** d'empreinte.
-4. Il clique sur **Générer la paire de clés** : la paire Ed25519 est créée **dans le navigateur** (WebCrypto).
-5. **Enrôler l'agent** : seules la clé publique et les captures partent vers l'API.
-6. L'écran affiche l'identifiant de l'agent et sa **graine** (clé privée), **une seule fois**, à remettre à l'agent.
+1. Sur son propre poste, l'agent ouvre l'onglet **Portail agent** et clique sur
+   **Générer ma paire**. La paire Ed25519 est créée dans son navigateur
+   (WebCrypto). Il conserve aussitôt la **graine** affichée dans son gestionnaire
+   de mots de passe ou son coffre chiffré personnel, puis transmet uniquement la
+   **clé publique** à l'administrateur.
+2. L'administrateur ouvre l'onglet **Enrôlement** (réservé au rôle
+   `ADMINISTRATEUR`).
+3. Il saisit un **pseudonyme** (jamais le nom réel), le **rôle** et, si besoin,
+   une date de fin d'habilitation.
+4. Il fournit **1 à 3 captures** du visage (caméra ou fichier) et **1 à 3
+   images** d'empreinte de l'agent.
+5. Il colle la **clé publique** transmise par l'agent, ou l'importe depuis un
+   fichier texte. Il ne saisit ni ne voit jamais la graine privée.
+6. Il clique sur **Enrôler l'agent** : seules la clé publique et les captures
+   partent vers l'API.
+7. L'écran affiche l'identifiant de l'agent à lui remettre. L'agent vérifie
+   immédiatement sa graine en s'authentifiant une première fois dans l'onglet
+   **Biométrie**.
 
 ## API
 
@@ -45,8 +61,8 @@ Liste des agents (`id`, `pseudonyme`, `role`, `statut`, `date_fin_habilitation`)
 ## Garanties de sécurité
 
 - **Aucune image brute conservée** : les fichiers sont lus en mémoire, convertis en gabarits puis libérés ; rien n'est écrit sur disque ni en base.
-- **Gabarits chiffrés** en AES-256-GCM avec un **IV unique** par gabarit (`securite/chiffrement.py`).
-- **Clé privée jamais transmise** : générée dans le navigateur, seule la clé publique est envoyée.
+- **Gabarits chiffrés** en AES-256-GCM avec un **IV unique** par gabarit et des données associées (AAD) liant le gabarit à l'agent et à sa modalité (`securite/chiffrement.py`). La clé `BIOMETRIC_MASTER_KEY` est dédiée aux gabarits et distincte des clés des preuves et de la méthode alternative.
+- **Clé privée jamais transmise** : la paire Ed25519 est générée dans le navigateur de l'agent, sur son propre poste. Seule la clé publique est communiquée à l'administrateur puis envoyée à l'API ; la graine n'est ni affichée à l'administrateur, ni envoyée au serveur, ni stockée en base, ni journalisée.
 - **Transaction unique** : agent, gabarits et entrée `ENROLEMENT` du journal sont enregistrés ensemble ; en cas d'erreur, rien n'est créé.
 - **Journal** : `ENROLEMENT` (acteur = administrateur, ressource = identifiant du nouvel agent).
 
@@ -62,7 +78,7 @@ si deux agents partageaient une clé, on ne saurait plus lequel des deux a sign�
 - **Bases existantes** : au démarrage, `init_db()` ajoute l'index unique `uq_agent_cle_publique`
   s'il manque. Si des doublons existent déjà, le démarrage est refusé avec les pseudonymes
   concernés, pour qu'un administrateur corrige la situation.
-- Un agent qui perd sa graine est **révoqué** (F7) puis ré-enrôlé avec une **nouvelle** paire de clés.
+- Un agent qui perd sa graine ou la voit compromise est **révoqué** (F7) puis ré-enrôlé avec une **nouvelle** paire de clés.
 
 ## Remise de la graine privée
 
@@ -71,29 +87,32 @@ authentification (F2) ; sans elle, ses captures biométriques ne suffisent pas.
 
 ### Procédure
 
-1. La paire de clés est générée **dans le navigateur de l'administrateur** (WebCrypto), en présence de l'agent.
-   Le serveur ne reçoit que la clé publique : la graine n'est jamais envoyée, ni stockée en base, ni journalisée.
-2. La graine s'affiche **une seule fois** après l'enrôlement. Elle est remise **en main propre**, sur le poste
-   d'enrôlement : l'agent la copie dans son propre coffre (gestionnaire de mots de passe ou support chiffré
-   qu'il est seul à détenir). Jamais par courriel, messagerie ou papier laissé sur place.
-3. L'administrateur ferme ensuite la page et vide le presse-papiers : il ne conserve **aucune copie**.
-4. L'agent vérifie immédiatement sa graine en s'authentifiant une première fois (onglet **Biométrie**).
-5. En cas de perte ou de fuite : révocation (F7), puis nouvel enrôlement avec une nouvelle paire de clés.
-   L'ancienne clé ne peut plus être réutilisée (voir l'unicité ci-dessus).
+1. La paire de clés est générée **dans le navigateur de l'agent**, sur son propre poste, via
+   l'onglet **Portail agent** (WebCrypto). Le serveur et l'administrateur ne reçoivent que la clé
+   publique : la graine n'est jamais envoyée, ni affichée à l'administrateur, ni stockée en base, ni
+   journalisée.
+2. L'agent copie immédiatement la graine dans son propre coffre (gestionnaire de mots de passe ou
+   support chiffré qu'il est seul à détenir). Jamais par courriel, messagerie ou papier laissé sur
+   place, et jamais vers l'administrateur.
+3. L'agent transmet uniquement la clé publique (copier-coller ou fichier texte) à l'administrateur,
+   qui l'utilise dans l'onglet **Enrôlement**.
+4. L'administrateur communique à l'agent l'**identifiant** de l'agent créé. L'agent vérifie
+   immédiatement sa graine en s'authentifiant une première fois (onglet **Biométrie**).
+5. En cas de perte ou de fuite : révocation (F7), puis nouvel enrôlement avec une nouvelle paire de
+   clés. L'ancienne clé ne peut plus être réutilisée (voir l'unicité ci-dessus).
 
 ### Limite : non-répudiation
 
-L'administrateur a vu la graine au moment de l'enrôlement. En théorie, il pourrait donc signer un défi
-au nom de l'agent : la signature seule ne prouve pas à 100 % que l'agent a agi.
-Ce risque est réduit par la conception :
+L'administrateur ne voit jamais la graine : il ne peut donc pas signer un défi au nom de l'agent.
+La signature et les facteurs biométriques (visage **et** empreinte, règle « ET ») sont ainsi
+attribuables à l'agent, et l'enrôlement est journalisé (`ENROLEMENT`, acteur = administrateur) dans
+le journal chaîné et signé (F6).
 
-- une signature ne suffit jamais : F2 exige aussi le visage **et** l'empreinte de l'agent (règle « ET ») ;
-- l'enrôlement est journalisé (`ENROLEMENT`, acteur = administrateur) dans le journal chaîné et signé (F6) ;
-- la procédure ci-dessus interdit à l'administrateur de garder une copie.
-
-Amélioration pour un déploiement réel : faire générer la paire **sur un support personnel de l'agent**
-(carte à puce, clé de sécurité FIDO2, ou son propre poste) qui ne laisse sortir que la clé publique.
-L'administrateur ne verrait alors jamais la graine, et la non-répudiation serait complète.
+La garantie reste toutefois conditionnée à la sécurité du poste et du stockage de l'agent :
+quiconque lit sa graine et accède à ses facteurs biométriques pourrait signer à sa place.
+Pour un déploiement réel, faites générer et conserver la paire **sur un support personnel de
+l'agent** (carte à puce, clé de sécurité FIDO2 ou poste dédié) qui ne laisse sortir que la clé
+publique et empêche l'export de la graine.
 
 ## Premier administrateur
 
@@ -103,10 +122,13 @@ La route exige un administrateur : le tout premier se crée une fois en ligne de
 docker compose exec backend python -m scripts.creer_administrateur
 ```
 
-Le script affiche `agent_id` et `graine` à utiliser dans l'onglet **Biométrie**, avec les images de démonstration
-`/demo/visage.png` et `/demo/empreinte.png`. Il journalise `ENROLEMENT_ADMIN_INITIAL`.
+Le script génère une paire Ed25519 côté serveur pour cet amorçage, enregistre les gabarits des deux
+images de démonstration (`visage.png` et `empreinte.png`, montées dans `/app/demo`) et affiche
+`agent_id` et `graine` à utiliser dans l'onglet **Biométrie** avec ces images (`/demo/visage.png` et
+`/demo/empreinte.png` dans l'interface). Il journalise `ENROLEMENT_ADMIN_INITIAL`.
 
 ## Tests
 
 - `backend/tests/test_agents.py` : 401, 403 (rôles, portée F8, administrateur révoqué), validations, qualité refusée sans création d'agent, parcours complet (enrôlement → gabarits chiffrés → journal → authentification F2 du nouvel agent), pseudonyme en double, clé publique en double (y compris celle d'un agent révoqué), contrainte unique en base, ajout de l'index sur une ancienne base et refus si elle contient des doublons.
-- `frontend/test/enrolement.test.js` : clés Ed25519 générées et vérifiables, la graine ne part jamais vers l'API.
+- `backend/tests/test_chiffrement_aad.py` : liaison AAD des gabarits à l'agent et à la modalité, compatibilité de lecture des gabarits historiques.
+- `frontend/test/enrolement.test.js` : la paire Ed25519 générée produit une clé publique et une graine de 32 octets vérifiables, et l'enrôlement envoie le JWT, la clé publique et les captures, jamais la graine.

@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import FastAPI
 
 from .api.agents import router as agents_router
@@ -7,11 +9,12 @@ from .api.audit import router as audit_router
 from .api.health import router as health_router
 from .api.operations_preuves import router as operations_preuves_router
 from .api.preuves import router as preuves_router
-from .securite.signatures import valider_configuration_signature_journal
-from .stockage.ancrage import valider_configuration_ancrage
+from .biometrie.anti_usurpation import est_active
+from .securite.configuration import valider_configuration
 from .stockage.database import init_db
-from .stockage.journal_db import charger_cles_publiques_journal
 
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Coffre-fort numérique de preuves",
@@ -30,7 +33,10 @@ app.include_router(operations_preuves_router)
 
 @app.on_event("startup")
 def startup() -> None:
-    valider_configuration_signature_journal()
-    charger_cles_publiques_journal()
-    valider_configuration_ancrage()
+    valider_configuration()
+    if not est_active():
+        logger.warning(
+            "Détection du vivant désactivée (FACE_LIVENESS_ENABLED=false) : "
+            "configuration réservée à la démonstration, à ne pas utiliser en production."
+        )
     init_db()

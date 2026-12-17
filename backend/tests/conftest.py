@@ -4,6 +4,8 @@ import base64
 import os
 import tempfile
 
+import pytest
+
 
 def pytest_configure() -> None:
     # A repository-local .env may contain real secrets; tests always use their
@@ -20,6 +22,9 @@ def pytest_configure() -> None:
         tempfile.mkdtemp(prefix="ancrages-tests-"), "journal.jsonl"
     )
     # Configuration F2 : gabarits, JWT et signature du journal.
+    os.environ["ALTERNATIVE_MASTER_KEY"] = base64.urlsafe_b64encode(
+        os.urandom(32)
+    ).decode()
     os.environ["BIOMETRIC_MASTER_KEY"] = base64.urlsafe_b64encode(
         os.urandom(32)
     ).decode()
@@ -52,3 +57,12 @@ def pytest_configure() -> None:
             "SourceAFIS indisponible : installer Java 17+ puis lancer "
             "« python scripts/installer_sourceafis.py » depuis backend/"
         )
+
+
+@pytest.fixture(autouse=True)
+def _reinitialiser_limiteur():
+    from app.securite.limitation import reinitialiser_limiteur
+
+    reinitialiser_limiteur()
+    yield
+    reinitialiser_limiteur()

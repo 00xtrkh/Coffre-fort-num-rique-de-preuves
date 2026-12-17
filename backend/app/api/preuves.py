@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..securite.jetons import PORTEE_COMPLETE, PORTEE_CONSULTATION
+from ..securite.limitation import limiter
 from ..securite.rbac import exiger_role
 from ..stockage.database import Agent, Preuve, get_db
 from ..stockage.depot import consulter_preuve, deposer_preuve
@@ -65,7 +66,12 @@ def lister_preuves(
     ]
 
 
-@router.post("", response_model=RecuPreuve, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=RecuPreuve,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limiter("preuves_depot", 60, 60))],
+)
 async def deposer(
     fichier: Annotated[UploadFile, File(...)],
     db: Annotated[Session, Depends(get_db)],

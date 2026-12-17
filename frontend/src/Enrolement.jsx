@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentsApi } from "./agentsApi.js";
-import { genererPaireEd25519 } from "./crypto.js";
 import { Alert, Badge, Button, Card, CopyButton, Field, Icon } from "./Ui.jsx";
 
 // F1 : enrôlement d'un agent ; F7 : suspension, réactivation, révocation (Nissrin).
@@ -22,7 +21,7 @@ export default function Enrolement({ session }) {
   const [dateFin, setDateFin] = useState("");
   const [visages, setVisages] = useState([]);
   const [empreintes, setEmpreintes] = useState([]);
-  const [cles, setCles] = useState(null);
+  const [clePublique, setClePublique] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState("");
@@ -84,12 +83,13 @@ export default function Enrolement({ session }) {
     }, "image/png");
   }
 
-  async function genererCles() {
+  async function importerClePublique(fichier) {
     setErreur("");
+    if (!fichier) return;
     try {
-      setCles(await genererPaireEd25519());
+      setClePublique((await fichier.text()).trim());
     } catch (error) {
-      setErreur("Génération des clés impossible : " + error.message);
+      setErreur("Lecture de la clé publique impossible : " + error.message);
     }
   }
 
@@ -98,7 +98,7 @@ export default function Enrolement({ session }) {
     setDateFin("");
     setVisages([]);
     setEmpreintes([]);
-    setCles(null);
+    setClePublique("");
   }
 
   async function enroler() {
@@ -109,17 +109,19 @@ export default function Enrolement({ session }) {
       if (!pseudonyme.trim()) throw new Error("Renseignez un pseudonyme.");
       if (visages.length === 0) throw new Error("Ajoutez au moins une capture du visage.");
       if (empreintes.length === 0) throw new Error("Ajoutez au moins une image d'empreinte.");
-      if (!cles) throw new Error("Générez la paire de clés de l'agent.");
+      if (!clePublique.trim()) {
+        throw new Error("Collez la clé publique Ed25519 fournie par l'agent.");
+      }
 
       const agent = await agentsApi.enroler(session, {
         pseudonyme: pseudonyme.trim(),
         role,
         dateFin,
-        clePublique: cles.clePublique,
+        clePublique: clePublique.trim(),
         visages,
         empreintes,
       });
-      setResultat({ ...agent, graine: cles.graine });
+      setResultat(agent);
       reinitialiser();
       chargerAgents();
     } catch (error) {
@@ -312,17 +314,29 @@ export default function Enrolement({ session }) {
           </p>
         </Card>
 
-        <Card title="Clés de l'agent" icon="key">
-          {cles ? (
-            <>
-              <Badge tone="success">Paire Ed25519 générée dans ce navigateur</Badge>
-              <p className="muted">Seule la clé publique sera envoyée au serveur.</p>
-            </>
-          ) : (
-            <Button variant="secondary" icon="key" onClick={genererCles}>
-              Générer la paire de clés
-            </Button>
-          )}
+        <Card title="Clé publique de l'agent" icon="key">
+          <Field
+            label="Clé publique Ed25519"
+            htmlFor="clePublique"
+            hint="Générée par l'agent dans l'onglet « Portail agent » sur son propre poste. Seule cette clé publique est transmise à l'administrateur."
+          >
+            <textarea
+              id="clePublique"
+              rows={2}
+              value={clePublique}
+              onChange={(event) => setClePublique(event.target.value)}
+              placeholder="base64 URL-safe (32 octets)"
+              className="mono"
+            />
+          </Field>
+          <Field label="Ou importer un fichier texte" htmlFor="fichierClePublique">
+            <input
+              id="fichierClePublique"
+              type="file"
+              accept=".txt,text/plain"
+              onChange={(event) => importerClePublique(event.target.files?.[0])}
+            />
+          </Field>
         </Card>
 
         {erreur && <Alert tone="danger">{erreur}</Alert>}
@@ -343,17 +357,11 @@ export default function Enrolement({ session }) {
                 <code>{resultat.id}</code> <CopyButton value={resultat.id} />
               </dd>
             </dl>
-            <Alert tone="warning" title="Graine Ed25519 : affichée une seule fois">
-              Remettez-la à l'agent en main propre, sur ce poste : il la copie dans son
-              propre coffre (gestionnaire de mots de passe ou support chiffré). Ne l'envoyez
-              jamais par message et n'en gardez aucune copie : fermez cette page et videz le
-              presse-papiers. Elle n'est pas enregistrée par le serveur ; en cas de perte,
-              l'agent est révoqué puis ré-enrôlé avec une nouvelle clé.
+            <Alert tone="info" title="Identifiant à remettre à l'agent">
+              Communiquez cet identifiant à l'agent. Il s'authentifiera avec la
+              graine privée conservée sur son propre poste (onglet Biométrie) ;
+              l'administrateur ne la voit jamais et n'en conserve aucune copie.
             </Alert>
-            <div className="row-between">
-              <code className="jwt">{resultat.graine}</code>
-              <CopyButton value={resultat.graine} />
-            </div>
           </Card>
         )}
 

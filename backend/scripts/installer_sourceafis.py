@@ -168,6 +168,9 @@ def _ecrire_atomiquement(
 
         if not _checksum_valide(temporaire.read_bytes(), algorithme, attendu):
             raise OSError(f"Le fichier temporaire de {cible.name} est incomplet ou altéré")
+        # mkstemp crée le fichier en 0600 : sans ce chmod, les JAR installés par
+        # root restent illisibles pour l'utilisateur applicatif (image Docker).
+        os.chmod(temporaire, 0o644)
         os.replace(temporaire, cible)
     finally:
         temporaire.unlink(missing_ok=True)
@@ -183,6 +186,7 @@ def installer(dossier: Path) -> int:
             algorithme, attendu = _lire_checksum(url)
             cible = dossier / nom
             if cible.is_file() and _checksum_valide(cible.read_bytes(), algorithme, attendu):
+                os.chmod(cible, 0o644)
                 print(f"  déjà présent  {nom} (checksum {algorithme} valide)")
                 continue
 

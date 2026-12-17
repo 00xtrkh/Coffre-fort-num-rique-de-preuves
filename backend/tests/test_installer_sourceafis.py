@@ -2,6 +2,8 @@
 
 import hashlib
 import io
+import os
+import stat
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from email.utils import format_datetime
@@ -205,3 +207,35 @@ def test_installer_utilise_sha1_seulement_si_sha256_absent(monkeypatch, tmp_path
     assert appels == [f"{url_jar}.sha256", f"{url_jar}.sha1", url_jar]
     assert (tmp_path / "demo-1.0.jar").read_bytes() == contenu
     assert list(tmp_path.iterdir()) == [tmp_path / "demo-1.0.jar"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Les permissions POSIX ne sont pas appliquées sous Windows")
+def test_installer_rend_les_jars_lisibles_par_l_utilisateur_applicatif(monkeypatch, tmp_path):
+    contenu = b"jar-lisible"
+    digest = hashlib.sha256(contenu).hexdigest()
+    url_jar = "https://maven.invalid/maven2/org/example/demo/1.0/demo-1.0.jar"
+    monkeypatch.setattr(
+        installer_sourceafis,
+        "BIBLIOTHEQUES",
+        [("org.example", "demo", "1.0")],
+    )
+    monkeypatch.setattr(installer_sourceafis, "DEPOT", "https://maven.invalid/maven2")
+
+    def telecharger(url):
+        if url == f"{url_jar}.sha256":
+            return digest.encode("ascii")
+        if url == url_jar:
+            return contenu
+        raise AssertionError(f"URL inattendue : {url}")
+
+    monkeypatch.setattr(installer_sourceafis, "_telecharger", telecharger)
+
+    assert installer_sourceafis.installer(tmp_path) == 0
+    cible = tmp_path / "demo-1.0.jar"
+    assert cible.read_bytes() == contenu
+    assert stat.S_IMODE(cible.stat().st_mode) == 0o644
+
+    # Un JAR déjà valide mais resté en 0600 (ancienne installation) est réparé.
+    cible.chmod(0o600)
+    assert installer_sourceafis.installer(tmp_path) == 0
+    assert stat.S_IMODE(cible.stat().st_mode) == 0o644

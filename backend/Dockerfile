@@ -36,6 +36,9 @@ RUN mkdir -p /app/storage /app/anchors /app/models/insightface \
 
 USER app:app
 
+# Vérifie que l'utilisateur applicatif peut charger SourceAFIS (JAR lisibles).
+RUN python -c "from app.biometrie import empreinte; raise SystemExit(0 if empreinte.disponible() else 1)"
+
 EXPOSE 8000
 
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

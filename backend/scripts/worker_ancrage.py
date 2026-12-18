@@ -4,6 +4,7 @@ import logging
 import os
 import time
 
+from app.securite.configuration import valider_cles_journal_et_ancrage
 from app.stockage.ancrage import valider_configuration_ancrage
 from app.stockage.database import SessionLocal
 from app.stockage.journal_db import ancrer_tete_periodiquement
@@ -27,6 +28,7 @@ def intervalle_secondes() -> int:
 
 def main() -> int:
     valider_configuration_ancrage()
+    valider_cles_journal_et_ancrage()
     intervalle = intervalle_secondes()
     logger.info("Worker démarré; intervalle=%s s", intervalle)
     while True:

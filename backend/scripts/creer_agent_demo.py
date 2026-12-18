@@ -114,7 +114,9 @@ def creer_agent(
 
         contenus = {"VISAGE": visage.read_bytes(), "EMPREINTE": empreinte.read_bytes()}
         for modalite, creer_gabarit in MODALITES:
-            chiffre, iv = chiffrer_gabarit(creer_gabarit(contenus[modalite]))
+            chiffre, iv = chiffrer_gabarit(
+                creer_gabarit(contenus[modalite]), agent.id, modalite
+            )
             db.add(
                 GabaritBiometrique(
                     id=str(uuid.uuid4()),
@@ -126,7 +128,9 @@ def creer_agent(
             )
         # Méthode alternative F8 : mot de passe Argon2id + secret TOTP chiffré.
         secret_totp = generer_secret()
-        secret_chiffre, iv_secret = chiffrer_secret(secret_totp.encode())
+        secret_chiffre, iv_secret = chiffrer_secret(
+            secret_totp.encode(), agent.id
+        )
         acces = db.get(AccesAlternatif, agent.id)
         if acces is None:
             acces = AccesAlternatif(
@@ -142,6 +146,7 @@ def creer_agent(
             acces.totp_secret_chiffre = secret_chiffre
             acces.iv = iv_secret
             acces.actif = True
+            acces.dernier_pas_totp = None
         agent.statut = "ACTIF"
         journaliser(db, agent, "ENROLEMENT", agent.id, commit=False)
         db.commit()

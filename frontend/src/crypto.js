@@ -87,9 +87,9 @@ export function decoderChargeJwt(jeton) {
 }
 
 /**
- * F1 : génère la paire de clés Ed25519 de l'agent dans le navigateur.
- * Seule la clé publique est envoyée au serveur ; la graine (clé privée)
- * est remise à l'agent et n'est jamais transmise à l'API.
+ * F1 : génère la paire de clés Ed25519 de l'agent sur son propre poste.
+ * Seule la clé publique est transmise à l'administrateur ; la graine
+ * (clé privée) reste dans le navigateur de l'agent et n'est jamais envoyée à l'API.
  */
 export async function genererPaireEd25519() {
   if (!globalThis.crypto?.subtle) {

@@ -30,7 +30,7 @@ def configurer(
             raise ValueError(f"Agent introuvable : {agent_id}")
 
         secret = secret or generer_secret()
-        chiffre, iv = chiffrer_secret(secret.encode())
+        chiffre, iv = chiffrer_secret(secret.encode(), agent.id)
         acces = db.get(AccesAlternatif, agent.id)
         if acces is None:
             acces = AccesAlternatif(
@@ -46,6 +46,7 @@ def configurer(
             acces.totp_secret_chiffre = chiffre
             acces.iv = iv
             acces.actif = True
+            acces.dernier_pas_totp = None
         db.commit()
         db.refresh(agent)
         return agent, mot_de_passe, secret

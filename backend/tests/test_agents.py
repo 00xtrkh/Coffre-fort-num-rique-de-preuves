@@ -247,7 +247,7 @@ def test_enrolement_complet_puis_authentification(client, admin):
             # Aucune image brute en base.
             assert visage_octets[:64] not in g.gabarit_chiffre
             assert empreinte_octets[:64] not in g.gabarit_chiffre
-            clair = dechiffrer_gabarit(g.gabarit_chiffre, g.iv)
+            clair = dechiffrer_gabarit(g.gabarit_chiffre, g.iv, g.agent_id, g.modalite)
             if g.modalite == "VISAGE":
                 assert deserialiser_visage(clair).shape == (512,)
             else:

@@ -87,7 +87,7 @@ def _seed_agent(
         }
 
     for modalite, gabarit in gabarits.items():
-        chiffre, iv = chiffrer_gabarit(gabarit)
+        chiffre, iv = chiffrer_gabarit(gabarit, agent.id, modalite)
         db.add(
             GabaritBiometrique(
                 id=str(uuid4()),
@@ -528,3 +528,133 @@ def test_p3_laisse_passer_un_visage_reel_et_reutilise_son_score(
     assert response.status_code == 200, response.text
     assert scores_transmis == [{"VISAGE": 0.9}]
     assert _actions(agent.id) == ["AUTH_OK"]
+
+
+def test_agent_inconnu_ne_gonfle_pas_le_journal_ni_les_echecs() -> None:
+    with TestClient(app) as client:
+        defi = client.post(
+            "/auth/defi", json={"agent_id": str(uuid4())}
+        )
+        verifier = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": str(uuid4()),
+                "nonce": "AA==",
+                "signature": "AA==",
+            },
+            files=_fichiers(b"visage", b"empreinte"),
+        )
+
+    assert defi.status_code == 401
+    assert verifier.status_code == 401
+    with SessionLocal() as db:
+        assert db.scalar(select(JournalAudit).limit(1)) is None
+
+
+def test_agent_suspendu_refuse_sans_incrementer_ses_echecs() -> None:
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, statut="SUSPENDU", avec_gabarits=False)
+
+    with TestClient(app) as client:
+        response = client.post("/auth/defi", json={"agent_id": agent.id})
+
+    assert response.status_code == 401
+    assert _echecs(agent.id) == 0
+
+
+def test_verrou_actif_non_prolonge_et_verrou_expire_repart_a_un(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.securite.etat_agent import enregistrer_echec
+
+    monkeypatch.setenv("AUTH_MAX_ECHECS", "3")
+    monkeypatch.setenv("AUTH_DUREE_VERROU", "600")
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, avec_gabarits=False)
+        agent_id = agent.id
+
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+        assert agent is not None
+        verrou_initial = datetime.now(UTC) + timedelta(seconds=300)
+        agent.echecs_consecutifs = 2
+        agent.verrouille_jusqua = verrou_initial
+        db.commit()
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 2
+        assert agent.verrouille_jusqua is not None
+        from app.securite.etat_agent import en_utc
+
+        assert en_utc(agent.verrouille_jusqua) == en_utc(verrou_initial)
+
+        agent.verrouille_jusqua = datetime.now(UTC) - timedelta(seconds=1)
+        agent.echecs_consecutifs = 2
+        db.commit()
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 1
+        assert agent.verrouille_jusqua is None
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 2
+        assert agent.verrouille_jusqua is None
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 3
+        assert agent.verrouille_jusqua is not None
+        assert en_utc(agent.verrouille_jusqua) > datetime.now(UTC)
+
+
+def test_capture_trop_volumineuse_413_sans_consommer_le_nonce(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTH_MAX_CAPTURE_BYTES", "10")
+    with SessionLocal() as db:
+        agent, cle, _, _ = _seed_agent(db, avec_gabarits=False)
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(
+            client,
+            agent,
+            cle,
+            defi,
+            b"x" * 11,
+            b"y" * 11,
+        )
+
+    assert response.status_code == 413
+    assert _echecs(agent.id) == 0
+    with SessionLocal() as db:
+        nonce_db = db.execute(
+            select(DefiNonce).where(
+                DefiNonce.nonce == base64.urlsafe_b64decode(defi["nonce"])
+            )
+        ).scalar_one()
+        assert nonce_db.utilise is False
+
+
+def test_limitation_de_debit_renvoie_429_et_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.securite.limitation import reinitialiser_limiteur
+
+    monkeypatch.setenv("RATE_LIMIT_AUTH_DEFI_MAX", "1")
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, avec_gabarits=False)
+    with TestClient(app) as client:
+        premiere = client.post("/auth/defi", json={"agent_id": agent.id})
+        seconde = client.post("/auth/defi", json={"agent_id": agent.id})
+        reinitialiser_limiteur()
+        apres_reinitialisation = client.post(
+            "/auth/defi", json={"agent_id": agent.id}
+        )
+
+    assert premiere.status_code == 200
+    assert seconde.status_code == 429
+    assert int(seconde.headers["Retry-After"]) >= 1
+    assert apres_reinitialisation.status_code == 200

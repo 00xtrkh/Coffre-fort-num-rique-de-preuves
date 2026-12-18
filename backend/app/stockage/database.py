@@ -105,7 +105,7 @@ class DefiNonce(Base):
         String(36), ForeignKey("agent.id"), index=True
     )
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
-    expire_a: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expire_a: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     utilise: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
@@ -164,6 +164,8 @@ class AccesAlternatif(Base):
     totp_secret_chiffre: Mapped[bytes] = mapped_column(LargeBinary)
     iv: Mapped[bytes] = mapped_column(LargeBinary)
     actif: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Dernier pas TOTP (30 s) accepté pour cet agent : interdit le rejeu.
+    dernier_pas_totp: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class DemandeAccesAlterne(Base):
@@ -423,10 +425,38 @@ def assurer_cle_publique_unique(moteur: Engine) -> None:
         )
 
 
+def assurer_colonne_pas_totp(moteur: Engine) -> None:
+    """Ajoute la colonne de suivi anti-rejeu TOTP aux bases F8 existantes."""
+    colonnes = {
+        colonne["name"]
+        for colonne in sa_inspect(moteur).get_columns(AccesAlternatif.__tablename__)
+    }
+    if "dernier_pas_totp" in colonnes:
+        return
+    with moteur.begin() as connexion:
+        connexion.execute(
+            text(
+                "ALTER TABLE acces_alternatif "
+                "ADD COLUMN dernier_pas_totp INTEGER"
+            )
+        )
+
+
 def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
+    assurer_colonne_pas_totp(engine)
+    # Index isolé (sans muter les métadonnées globales) pour les bases créées
+    # avant l'ajout de la purge des nonces. SQLite et PostgreSQL acceptent
+    # CREATE INDEX IF NOT EXISTS.
+    with engine.begin() as connexion:
+        connexion.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_defi_nonce_expire_a "
+                f"ON {DefiNonce.__tablename__} (expire_a)"
+            )
+        )
     assurer_cle_publique_unique(engine)
     colonnes_demande = {
         colonne["name"]

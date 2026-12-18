@@ -52,7 +52,7 @@ def _creer_agent(role_nom: str, statut: str = "ACTIF") -> Agent:
         db.add(agent)
         db.flush()
         for modalite in ("VISAGE", "EMPREINTE"):
-            chiffre, iv = chiffrer_gabarit(b"gabarit-factice")
+            chiffre, iv = chiffrer_gabarit(b"gabarit-factice", agent.id, modalite)
             db.add(
                 GabaritBiometrique(
                     id=str(uuid4()), agent_id=agent.id, modalite=modalite,

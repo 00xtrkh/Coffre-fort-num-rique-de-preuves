@@ -77,12 +77,18 @@ def test_fusion_insuffisante_refusee_meme_si_minima_atteints(seuils, monkeypatch
     assert not accepte and insuffisantes == ()
 
 
-def test_sans_minima_le_comportement_reste_l_ancien(monkeypatch):
-    """Sans AUTH_MIN_*, seuls le seuil de fusion compte (compatibilité)."""
-    monkeypatch.setenv("AUTH_SEUIL", "0.40")
+def test_sans_variables_minimales_les_seuils_calibres_s_appliquent(monkeypatch):
+    """Sans AUTH_MIN_*, la règle « ET » reste active avec les valeurs F9."""
     monkeypatch.delenv("AUTH_MIN_VISAGE", raising=False)
     monkeypatch.delenv("AUTH_MIN_EMPREINTE", raising=False)
-    assert authentification.decider({"VISAGE": 0.92, "EMPREINTE": 0.0}, 0.506)[0] is True
+    # Visage très proche mais empreinte nulle : le score fusionné passe,
+    # l'empreinte sous son minimum calibré fait échouer la règle « ET ».
+    assert authentification.seuils_minimaux() == {
+        "VISAGE": 0.6683,
+        "EMPREINTE": 0.2124,
+    }
+    assert authentification.decider({"VISAGE": 0.92, "EMPREINTE": 0.0}, 0.506)[0] is False
+    assert authentification.seuil() == 0.348
 
 
 def test_seuil_minimal_invalide_refuse(monkeypatch):
@@ -120,7 +126,7 @@ def _agent_reel() -> tuple[Agent, Ed25519PrivateKey]:
             "VISAGE": creer_gabarit_visage(VISAGE.read_bytes()),
             "EMPREINTE": creer_gabarit_empreinte(EMPREINTE.read_bytes()),
         }.items():
-            chiffre, iv = chiffrer_gabarit(gabarit)
+            chiffre, iv = chiffrer_gabarit(gabarit, agent.id, modalite)
             db.add(GabaritBiometrique(id=str(uuid4()), agent_id=agent.id, modalite=modalite,
                                       gabarit_chiffre=chiffre, iv=iv))
         db.commit()

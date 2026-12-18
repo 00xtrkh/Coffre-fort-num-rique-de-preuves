@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Form, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from ..securite.chiffrement import ErreurChiffrement, dechiffrer_secret
@@ -23,11 +23,12 @@ from ..securite.jetons import (
     PORTEE_CONSULTATION,
     creer_jeton,
 )
+from ..securite.limitation import limiter, verifier_limite_agent
 from ..securite.mot_de_passe import verifier as verifier_mot_de_passe
 from ..securite.nonces import consommer_defi
 from ..securite.rbac import exiger_role
 from ..securite.signatures import verifier_signature
-from ..securite.totp import verifier_code
+from ..securite.totp import pas_valide
 from ..stockage.database import (
     AccesAlternatif,
     Agent,
@@ -39,6 +40,9 @@ from ..stockage.journal_service import journaliser
 router = APIRouter(prefix="/auth/alternatif", tags=["auth-alternatif"])
 
 MESSAGE_GENERIQUE = "Accès alternatif refusé"
+# Matrice RBAC de conception : seuls Déposant et Enquêteur valident un accès
+# dégradé demandé par un autre agent (jamais Administrateur ni Auditeur).
+ROLES_VALIDATION_ALTERNATIVE = ("DEPOSANT", "ENQUETEUR")
 
 
 class DemandeAcces(BaseModel):
@@ -91,10 +95,19 @@ def _decoder_base64url(valeur: str) -> bytes:
 
 
 def _refuser(
-    db: Session, agent: Agent | None, ressource_id: str | None = None
+    db: Session,
+    agent: Agent | None,
+    ressource_id: str | None = None,
+    *,
+    incrementer: bool = False,
 ) -> None:
+    if agent is None:
+        # Identifiant inconnu : ne rien écrire dans le journal (anti-gonflement).
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_GENERIQUE
+        )
     try:
-        if agent is not None:
+        if incrementer:
             enregistrer_echec(db, agent, commit=False)
         journaliser(
             db, agent, "ACCES_ALTERNATIF_REFUS", ressource_id, commit=False
@@ -182,11 +195,15 @@ def _enregistrer_decision(
 
 
 @router.post(
-    "/demande", response_model=ReponseDemande, status_code=status.HTTP_201_CREATED
+    "/demande",
+    response_model=ReponseDemande,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limiter("auth_alt_demande", 20, 60))],
 )
 def demander(
     payload: DemandeAcces, db: Annotated[Session, Depends(get_db)]
 ) -> ReponseDemande:
+    verifier_limite_agent("auth_alt_demande_agent", payload.agent_id, 5, 60)
     agent = db.get(Agent, payload.agent_id)
     if not agent_utilisable(agent):
         _refuser(db, agent)
@@ -212,13 +229,20 @@ def demander(
     )
 
 
-@router.post("/{demande_id}/valider", response_model=ReponseDecision)
+@router.post(
+    "/{demande_id}/valider",
+    response_model=ReponseDecision,
+    dependencies=[Depends(limiter("auth_alt_valider", 60, 60))],
+)
 def valider(
     demande_id: str,
     decision: DecisionDemande,
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[
-        dict, Depends(exiger_role(portees=(PORTEE_COMPLETE,)))
+        dict,
+        Depends(
+            exiger_role(*ROLES_VALIDATION_ALTERNATIVE, portees=(PORTEE_COMPLETE,))
+        ),
     ],
 ) -> ReponseDecision:
     """Le second agent est authentifié par biométrie (JWT F2, portée complète)."""
@@ -299,7 +323,11 @@ def valider(
     return ReponseDecision(demande_id=demande.id, statut=demande.statut)
 
 
-@router.post("/verifier", response_model=ReponseSession)
+@router.post(
+    "/verifier",
+    response_model=ReponseSession,
+    dependencies=[Depends(limiter("auth_alt_verifier", 20, 60))],
+)
 def verifier_session(
     agent_id: Annotated[str, Form()],
     demande_id: Annotated[str, Form()],
@@ -309,6 +337,7 @@ def verifier_session(
     code_totp: Annotated[str, Form()],
     db: Annotated[Session, Depends(get_db)],
 ) -> ReponseSession:
+    verifier_limite_agent("auth_alt_verifier_agent", agent_id, 10, 60)
     agent = db.get(Agent, agent_id)
     if not agent_utilisable(agent):
         _refuser(db, agent)
@@ -335,16 +364,37 @@ def verifier_session(
 
     message = nonce_bytes
     if not verifier_signature(agent.cle_publique, message, signature_bytes):
-        _refuser(db, agent, demande.id)
+        _refuser(db, agent, demande.id, incrementer=True)
     if not verifier_mot_de_passe(acces.mot_de_passe_hash, mot_de_passe):
-        _refuser(db, agent, demande.id)
+        _refuser(db, agent, demande.id, incrementer=True)
 
     try:
-        secret_totp = dechiffrer_secret(acces.totp_secret_chiffre, acces.iv).decode()
+        secret_totp = dechiffrer_secret(
+            acces.totp_secret_chiffre, acces.iv, agent.id
+        ).decode()
     except ErreurChiffrement:
-        _refuser(db, agent, demande.id)
-    if not verifier_code(secret_totp, code_totp):
-        _refuser(db, agent, demande.id)
+        _refuser(db, agent, demande.id, incrementer=False)
+    pas_totp = pas_valide(secret_totp, code_totp)
+    if pas_totp is None:
+        _refuser(db, agent, demande.id, incrementer=True)
+
+    # Chaque code TOTP est à usage unique par agent, même présenté avec un
+    # nouveau nonce. La mise à jour conditionnelle est atomique et sera
+    # commitée avec la consommation du nonce par consommer_defi().
+    resultat = db.execute(
+        update(AccesAlternatif)
+        .where(
+            AccesAlternatif.agent_id == agent.id,
+            or_(
+                AccesAlternatif.dernier_pas_totp.is_(None),
+                AccesAlternatif.dernier_pas_totp < pas_totp,
+            ),
+        )
+        .values(dernier_pas_totp=pas_totp)
+        .execution_options(synchronize_session=False)
+    )
+    if resultat.rowcount != 1:
+        _refuser(db, agent, demande.id, incrementer=True)
 
     if not consommer_defi(db, agent.id, nonce_bytes):
         journaliser(db, agent, "ACCES_ALTERNATIF_REFUS", demande.id)
@@ -354,9 +404,9 @@ def verifier_session(
 
     # consommer_defi() committe d'abord le nonce par conception, afin de
     # préserver l'anti-rejeu même si l'audit ou le commit du quota échoue.
-    reinitialiser_echecs(db, agent, commit=False)
     if not _consommer_quota(db, demande.id, datetime.now(UTC)):
         _refuser(db, agent, demande.id)
+    reinitialiser_echecs(db, agent, commit=False)
 
     duree = _duree_jeton()
     jeton = creer_jeton(

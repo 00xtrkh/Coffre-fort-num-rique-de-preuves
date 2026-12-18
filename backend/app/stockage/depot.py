@@ -60,6 +60,7 @@ def consulter_preuve(
             preuve.iv,
             preuve.iv_cle,
             preuve.hash_sha256,
+            preuve.id,
         )
     except FichierPreuveError:
         preuve.statut = "SUSPECTE"

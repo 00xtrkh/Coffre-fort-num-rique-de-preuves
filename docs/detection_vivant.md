@@ -38,6 +38,9 @@ façon fermée et retourne HTTP 503 au lieu d'émettre un JWT.
 `FACE_LIVENESS_ENABLED` est activé par défaut. La configuration de test existante le
 désactive pour garder isolés les anciens tests F2 qui utilisent des octets d'image
 factice ou des comparateurs simulés; ces tests ne valident donc pas MiniFASNet.
+Lorsque le contrôle est désactivé, le démarrage journalise un avertissement et
+`GET /health` ajoute un champ `avertissement` à sa réponse; cette configuration
+reste réservée à la démonstration et ne doit pas être utilisée en production.
 
 ## Fichiers concernés
 

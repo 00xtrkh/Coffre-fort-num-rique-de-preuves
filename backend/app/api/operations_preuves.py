@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..securite.jetons import PORTEE_COMPLETE
+from ..securite.limitation import limiter
 from ..securite.rbac import exiger_role
 from ..stockage.database import Agent, DemandeValidation, Preuve, get_db
 from ..stockage.operations_preuves import (
@@ -162,7 +163,12 @@ def destinataires(
     ]
 
 
-@router.post("/transferts", response_model=ReponseDemande, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/transferts",
+    response_model=ReponseDemande,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limiter("operations_demandes", 30, 60))],
+)
 def demander_transfert(
     entree: DemandeTransfert,
     db: Annotated[Session, Depends(get_db)],
@@ -180,7 +186,12 @@ def demander_transfert(
     return vue_demande(db, demande)
 
 
-@router.post("/exports", response_model=ReponseDemande, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/exports",
+    response_model=ReponseDemande,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limiter("operations_demandes", 30, 60))],
+)
 def demander_export(
     entree: DemandeExport,
     db: Annotated[Session, Depends(get_db)],
@@ -230,7 +241,11 @@ def detail_demande(
     return vue_demande(db, demande_visible(db, acteur, demande_id))
 
 
-@router.post("/demandes/{demande_id}/approbation", response_model=ReponseDemande)
+@router.post(
+    "/demandes/{demande_id}/approbation",
+    response_model=ReponseDemande,
+    dependencies=[Depends(limiter("operations_decisions", 60, 60))],
+)
 def approuver(
     demande_id: str,
     db: Annotated[Session, Depends(get_db)],
@@ -240,7 +255,11 @@ def approuver(
     return vue_demande(db, valider_demande(db, acteur, demande_id, approuver=True))
 
 
-@router.post("/demandes/{demande_id}/refus", response_model=ReponseDemande)
+@router.post(
+    "/demandes/{demande_id}/refus",
+    response_model=ReponseDemande,
+    dependencies=[Depends(limiter("operations_decisions", 60, 60))],
+)
 def refuser(
     demande_id: str,
     entree: MotifRefus,
@@ -254,7 +273,11 @@ def refuser(
     )
 
 
-@router.post("/demandes/{demande_id}/executer-transfert", response_model=ReponseDemande)
+@router.post(
+    "/demandes/{demande_id}/executer-transfert",
+    response_model=ReponseDemande,
+    dependencies=[Depends(limiter("operations_executions", 30, 60))],
+)
 def executer_transfert_route(
     demande_id: str,
     db: Annotated[Session, Depends(get_db)],
@@ -264,7 +287,10 @@ def executer_transfert_route(
     return vue_demande(db, executer_transfert(db, acteur, demande_id))
 
 
-@router.post("/demandes/{demande_id}/executer-export")
+@router.post(
+    "/demandes/{demande_id}/executer-export",
+    dependencies=[Depends(limiter("operations_executions", 30, 60))],
+)
 def executer_export_route(
     demande_id: str,
     db: Annotated[Session, Depends(get_db)],

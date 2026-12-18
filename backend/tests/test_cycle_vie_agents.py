@@ -162,7 +162,7 @@ def _preparer_enrolement_f1(monkeypatch) -> None:
     monkeypatch.setattr("app.api.agents._creer_gabarit", lambda *_args: b"gabarit")
     monkeypatch.setattr(
         "app.api.agents.chiffrer_gabarit",
-        lambda _gabarit: (b"gabarit-chiffre", os.urandom(12)),
+        lambda _gabarit, _agent_id, _modalite: (b"gabarit-chiffre", os.urandom(12)),
     )
 
 

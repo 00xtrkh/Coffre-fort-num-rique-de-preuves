@@ -347,3 +347,58 @@ def test_consultation_autorisee_en_session_restreinte() -> None:
 
     assert consultation.status_code == 200
     assert consultation.content == contenu
+
+
+def test_auditeur_et_admin_refuses_en_liste_et_en_consultation() -> None:
+    contenu = b"preuve reservee aux roles operationnels"
+    with TestClient(app) as client:
+        depot = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
+        )
+        preuve_id = depot.json()["id"]
+        for role in ("AUDITEUR", "ADMINISTRATEUR"):
+            liste = client.get("/preuves", headers=_entetes(role))
+            detail = client.get(
+                f"/preuves/{preuve_id}", headers=_entetes(role)
+            )
+            assert liste.status_code == 403
+            assert detail.status_code == 403
+            assert detail.json()["detail"] == "Rôle insuffisant"
+
+
+def test_session_restreinte_consulte_mais_ne_lance_pas_d_operations() -> None:
+    contenu = b"preuve consulte en session restreinte"
+    with TestClient(app) as client:
+        depot = client.post(
+            "/preuves",
+            headers=_entetes("DEPOSANT"),
+            files={"fichier": ("preuve.jpg", contenu, "image/jpeg")},
+        )
+        preuve_id = depot.json()["id"]
+        for role in ("DEPOSANT", "ENQUETEUR"):
+            jeton = _entetes(role, PORTEE_CONSULTATION)
+            liste = client.get("/preuves", headers=jeton)
+            detail = client.get(f"/preuves/{preuve_id}", headers=jeton)
+            assert liste.status_code == 200
+            assert any(item["id"] == preuve_id for item in liste.json())
+            assert detail.status_code == 200
+            assert detail.content == contenu
+            operations = client.post(
+                "/operations-preuves/transferts",
+                headers=jeton,
+                json={
+                    "preuve_id": preuve_id,
+                    "destinataire_id": str(uuid4()),
+                    "motif": "tentative dégradée",
+                },
+            )
+            assert operations.status_code == 403
+            assert operations.json()["detail"] == "Portée insuffisante"
+            export = client.post(
+                "/operations-preuves/exports",
+                headers=jeton,
+                json={"preuve_id": preuve_id, "motif": "tentative dégradée"},
+            )
+            assert export.status_code == 403

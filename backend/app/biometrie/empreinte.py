@@ -1,21 +1,22 @@
-"""Modalité empreinte : contrôle qualité, rehaussement (Gabor), points clés ORB et comparaison.
+"""Modalité empreinte : contrôle qualité, extraction des minuties et comparaison (SourceAFIS).
 
-Utilisation typique :
+SourceAFIS (bibliothèque Java libre, https://sourceafis.machinezoo.com) extrait les
+minuties de l'empreinte (terminaisons et bifurcations de crêtes) et compare deux
+ensembles de minuties. Il est appelé depuis Python grâce à JPype.
 
-    from app.biometrie import empreinte
-    from app.biometrie.images import charger_image
+Prérequis :
+- Java 17 ou plus récent (JAVA_HOME défini) ;
+- les fichiers .jar de SourceAFIS et de ses dépendances dans backend/lib/sourceafis/
+  (ou dans le dossier indiqué par la variable SOURCEAFIS_LIB).
 
-    img = charger_image(octets_du_fichier)
-    descripteur = empreinte.extraire(img)
-    score = empreinte.comparer_gabarit(gabarit, descripteur)   # entre 0 et 1
-
-Le gabarit d'une empreinte est une LISTE de descripteurs (un par capture d'enrôlement) :
-on ne peut pas faire la moyenne d'ensembles de points ORB de tailles différentes,
-on garde donc le meilleur score parmi les captures.
+Le module ne stocke rien : il reçoit des images et renvoie des gabarits ou des scores.
 """
 
-import io
+import os
+import struct
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -23,28 +24,84 @@ import numpy as np
 from .erreurs import QualiteInsuffisante
 from .images import nettete
 
-# Paramètres : valeurs de départ, à calibrer pendant l'évaluation (F9).
-COTE_MIN = 300            # les petites images (SOCOFing) sont agrandies jusqu'à ce côté minimal
+DOSSIER_JARS = Path(
+    os.getenv("SOURCEAFIS_LIB", Path(__file__).resolve().parents[2] / "lib" / "sourceafis")
+)
+DPI = 500                 # résolution des capteurs (FVC2002 DB1/DB3 : 500 dpi)
 CONTRASTE_MIN = 20.0      # écart-type minimal des niveaux de gris
 NETTETE_MIN = 15.0        # variance du laplacien minimale
-POINTS_MIN = 30           # nombre minimal de points ORB
-RATIO_LOWE = 0.75         # filtre des correspondances ambiguës
-N_REFERENCE = 40          # nombre de correspondances cohérentes donnant un score de 1
+SCORE_REFERENCE = 80.0    # score SourceAFIS ramené à 1 (40 ≈ 0,01 % de fausses acceptations)
+MAGIQUE = b"SAFIS1"       # en-tête des gabarits sérialisés
+
+_verrou = threading.Lock()
+_java = None
 
 
-@dataclass
+class SourceAfisIndisponible(RuntimeError):
+    """Java ou les bibliothèques SourceAFIS sont absents."""
+
+
+@dataclass(frozen=True)
 class DescripteurEmpreinte:
-    points: np.ndarray        # positions (N x 2, float32)
-    descripteurs: np.ndarray  # descripteurs ORB binaires (N x 32, uint8)
+    gabarit: bytes  # gabarit SourceAFIS sérialisé (minuties)
+
+
+def _classes():
+    """Démarre la machine virtuelle Java une seule fois et renvoie les classes utiles."""
+    global _java
+    if _java is not None:
+        return _java
+    with _verrou:
+        if _java is not None:
+            return _java
+        jars = sorted(str(chemin) for chemin in DOSSIER_JARS.glob("*.jar"))
+        if not jars:
+            raise SourceAfisIndisponible(
+                f"Aucun fichier .jar SourceAFIS dans {DOSSIER_JARS} (voir docs/sourceafis.md)"
+            )
+        try:
+            import jpype
+
+            if not jpype.isJVMStarted():
+                jpype.startJVM(classpath=jars, convertStrings=False)
+            # JClass évite le scanner de paquets jpype.imports, qui traite mal les
+            # URL de JAR quand le chemin Windows du projet contient des espaces.
+            FingerprintImage = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintImage"
+            )
+            FingerprintImageOptions = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintImageOptions"
+            )
+            FingerprintMatcher = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintMatcher"
+            )
+            FingerprintTemplate = jpype.JClass(
+                "com.machinezoo.sourceafis.FingerprintTemplate"
+            )
+        except SourceAfisIndisponible:
+            raise
+        except Exception as exc:  # JVM introuvable, jar manquant...
+            raise SourceAfisIndisponible(f"SourceAFIS indisponible : {exc}") from exc
+        _java = {
+            "jpype": jpype,
+            "image": FingerprintImage,
+            "options": FingerprintImageOptions,
+            "matcher": FingerprintMatcher,
+            "template": FingerprintTemplate,
+        }
+        return _java
+
+
+def disponible() -> bool:
+    try:
+        _classes()
+        return True
+    except SourceAfisIndisponible:
+        return False
 
 
 def _en_gris(image: np.ndarray) -> np.ndarray:
-    gris = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    cote = min(gris.shape[:2])
-    if cote < COTE_MIN:
-        facteur = COTE_MIN / cote
-        gris = cv2.resize(gris, None, fx=facteur, fy=facteur, interpolation=cv2.INTER_CUBIC)
-    return gris
+    return image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
 
 def controler_qualite(image: np.ndarray) -> None:
@@ -56,75 +113,70 @@ def controler_qualite(image: np.ndarray) -> None:
         raise QualiteInsuffisante("Image de l'empreinte trop floue")
 
 
-def rehausser(gris: np.ndarray) -> np.ndarray:
-    """Renforce les crêtes : égalisation CLAHE puis banc de 8 filtres de Gabor."""
-    img = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gris)
-    img = img.astype(np.float32) / 255.0
-    reponses = []
-    for theta in np.arange(0, np.pi, np.pi / 8):
-        noyau = cv2.getGaborKernel((21, 21), 4.0, theta, 10.0, 0.5, 0, ktype=cv2.CV_32F)
-        reponses.append(cv2.filter2D(img, cv2.CV_32F, noyau))
-    rehaussee = np.max(reponses, axis=0)
-    return cv2.normalize(rehaussee, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+def _template_java(donnees: bytes):
+    java = _classes()
+    return java["template"](java["jpype"].JArray(java["jpype"].JByte)(donnees))
 
 
 def extraire(image: np.ndarray) -> DescripteurEmpreinte:
-    """Contrôle la qualité, rehausse l'image et extrait les points ORB."""
+    """Contrôle la qualité puis extrait les minuties avec SourceAFIS."""
     controler_qualite(image)
-    rehaussee = rehausser(_en_gris(image))
-    orb = cv2.ORB_create(nfeatures=800)
-    points_cles, descripteurs = orb.detectAndCompute(rehaussee, None)
-    if descripteurs is None or len(points_cles) < POINTS_MIN:
-        raise QualiteInsuffisante("Pas assez de détails exploitables dans l'empreinte")
-    points = np.float32([p.pt for p in points_cles])
-    return DescripteurEmpreinte(points=points, descripteurs=descripteurs)
+    java = _classes()
+    gris = np.ascontiguousarray(_en_gris(image), dtype=np.uint8)
+    hauteur, largeur = gris.shape
+    pixels = java["jpype"].JArray(java["jpype"].JByte)(gris.tobytes())
+    options = java["options"]().dpi(float(DPI))
+    try:
+        template = java["template"](java["image"](largeur, hauteur, pixels, options))
+    except Exception as exc:
+        raise QualiteInsuffisante(f"Minuties impossibles à extraire : {exc}") from exc
+    return DescripteurEmpreinte(gabarit=bytes(template.toByteArray()))
 
 
 def comparer(a: DescripteurEmpreinte, b: DescripteurEmpreinte) -> float:
-    """Score entre 0 et 1 : part de correspondances géométriquement cohérentes (RANSAC)."""
-    paires = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(a.descripteurs, b.descripteurs, k=2)
-    bonnes = [p[0] for p in paires if len(p) == 2 and p[0].distance < RATIO_LOWE * p[1].distance]
-    if len(bonnes) < 4:
-        return 0.0
-    source = a.points[[m.queryIdx for m in bonnes]]
-    cible = b.points[[m.trainIdx for m in bonnes]]
-    _, masque = cv2.estimateAffinePartial2D(
-        source, cible, method=cv2.RANSAC, ransacReprojThreshold=8.0
-    )
-    coherentes = int(masque.sum()) if masque is not None else 0
-    return min(1.0, coherentes / N_REFERENCE)
+    """Score entre 0 et 1 (score SourceAFIS / SCORE_REFERENCE, plafonné à 1)."""
+    java = _classes()
+    score = float(java["matcher"](_template_java(a.gabarit)).match(_template_java(b.gabarit)))
+    return min(1.0, score / SCORE_REFERENCE)
 
 
 def creer_gabarit(images: list[np.ndarray]) -> list[DescripteurEmpreinte]:
-    """Gabarit d'enrôlement : un descripteur par capture."""
+    """Gabarit d'enrôlement : un gabarit de minuties par capture (1 à 3 dans F1)."""
     if not images:
         raise ValueError("Au moins une image est nécessaire pour créer un gabarit")
-    return [extraire(img) for img in images]
+    return [extraire(image) for image in images]
 
 
 def comparer_gabarit(gabarit: list[DescripteurEmpreinte], descripteur: DescripteurEmpreinte) -> float:
     """Meilleur score entre la capture et chacune des captures d'enrôlement."""
-    return max(comparer(element, descripteur) for element in gabarit)
+    java = _classes()
+    matcher = java["matcher"](_template_java(descripteur.gabarit))
+    meilleur = max(float(matcher.match(_template_java(element.gabarit))) for element in gabarit)
+    return min(1.0, meilleur / SCORE_REFERENCE)
 
 
 def vers_octets(gabarit: list[DescripteurEmpreinte]) -> bytes:
-    """Sérialise un gabarit avant chiffrement."""
-    tampon = io.BytesIO()
-    tableaux = {}
-    for i, element in enumerate(gabarit):
-        tableaux[f"points_{i}"] = element.points
-        tableaux[f"descripteurs_{i}"] = element.descripteurs
-    np.savez(tampon, **tableaux)
-    return tampon.getvalue()
+    """Sérialise un gabarit : en-tête, nombre de captures, puis (longueur, octets) de chacune."""
+    morceaux = [MAGIQUE, struct.pack(">B", len(gabarit))]
+    for element in gabarit:
+        morceaux.append(struct.pack(">I", len(element.gabarit)))
+        morceaux.append(element.gabarit)
+    return b"".join(morceaux)
 
 
 def depuis_octets(donnees: bytes) -> list[DescripteurEmpreinte]:
-    """Reconstruit un gabarit après déchiffrement."""
-    with np.load(io.BytesIO(donnees), allow_pickle=False) as archive:
-        nombre = len(archive.files) // 2
-        return [
-            DescripteurEmpreinte(
-                points=archive[f"points_{i}"], descripteurs=archive[f"descripteurs_{i}"]
-            )
-            for i in range(nombre)
-        ]
+    """Reconstruit un gabarit sérialisé par vers_octets."""
+    if not donnees.startswith(MAGIQUE):
+        raise ValueError("Format de gabarit d'empreinte inconnu : ré-enrôler l'agent")
+    position = len(MAGIQUE)
+    (nombre,) = struct.unpack_from(">B", donnees, position)
+    position += 1
+    gabarit = []
+    for _ in range(nombre):
+        (taille,) = struct.unpack_from(">I", donnees, position)
+        position += 4
+        gabarit.append(DescripteurEmpreinte(gabarit=bytes(donnees[position:position + taille])))
+        position += taille
+    if position != len(donnees):
+        raise ValueError("Gabarit d'empreinte SourceAFIS corrompu")
+    return gabarit

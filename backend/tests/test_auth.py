@@ -2,13 +2,14 @@ import base64
 import importlib.util
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 
 from app.biometrie.descripteurs import (
     creer_gabarit_empreinte,
@@ -25,6 +26,7 @@ from app.stockage.database import (
     JournalAudit,
     Role,
     SessionLocal,
+    _installer_protections_journal,
     init_db,
 )
 
@@ -85,7 +87,7 @@ def _seed_agent(
         }
 
     for modalite, gabarit in gabarits.items():
-        chiffre, iv = chiffrer_gabarit(gabarit)
+        chiffre, iv = chiffrer_gabarit(gabarit, agent.id, modalite)
         db.add(
             GabaritBiometrique(
                 id=str(uuid4()),
@@ -162,9 +164,12 @@ def _echecs(agent_id: str) -> int:
 def _base_propre():
     init_db()
     with SessionLocal() as db:
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_delete"))
+        db.execute(text("DROP TRIGGER IF EXISTS journal_audit_refuser_update"))
         for modele in (JournalAudit, DefiNonce, GabaritBiometrique, Agent):
             db.execute(delete(modele))
         db.commit()
+    _installer_protections_journal()
     yield
 
 
@@ -340,5 +345,316 @@ def test_capture_invalide_ne_compte_pas_comme_echec() -> None:
         )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Capture invalide"
+    detail = response.json()["detail"]
+    assert detail.startswith("Capture invalide")
+    assert "VISAGE" in detail
     assert _echecs(agent.id) == 0
+
+
+def test_nonce_consomme_meme_apres_capture_invalide() -> None:
+    with SessionLocal() as db:
+        agent, cle, _, _ = _seed_agent(db, avec_gabarits=False)
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        signature = _signer(
+            cle, defi["nonce"], b"pas une image", b"pas une image"
+        )
+        premiere = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": agent.id,
+                "nonce": defi["nonce"],
+                "signature": signature,
+            },
+            files=_fichiers(b"pas une image", b"pas une image"),
+        )
+        seconde = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": agent.id,
+                "nonce": defi["nonce"],
+                "signature": signature,
+            },
+            files=_fichiers(b"pas une image", b"pas une image"),
+        )
+
+    assert premiere.status_code == 400
+    assert seconde.status_code == 401
+    assert "AUTH_REJEU" in _actions(agent.id)
+    assert _echecs(agent.id) == 0
+
+
+def test_evaluer_prefixe_la_modalite_en_erreur(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.biometrie.erreurs import QualiteInsuffisante
+    from app.decision import authentification
+
+    def echec_visage(gabarit: bytes, capture: bytes) -> float:
+        raise QualiteInsuffisante("Aucun visage détecté")
+
+    monkeypatch.setitem(authentification.COMPARATEURS, "VISAGE", echec_visage)
+    with pytest.raises(QualiteInsuffisante, match="VISAGE.*Aucun visage"):
+        authentification.evaluer(
+            {"VISAGE": b"g", "EMPREINTE": b"e"},
+            {"VISAGE": b"c", "EMPREINTE": b"c"},
+        )
+
+
+def test_succes_authentification_et_audit_sont_valides_ensemble(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {})
+    monkeypatch.setattr(
+        api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 200
+    assert _actions(agent.id) == ["AUTH_OK"]
+
+
+def test_echec_audit_annule_la_reinitialisation_des_compteurs_auth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {})
+    monkeypatch.setattr(
+        api_auth, "evaluer", lambda *_: SimpleNamespace(accepte=True)
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+        agent_id = agent.id
+        db.execute(
+            update(Agent)
+            .where(Agent.id == agent_id)
+            .values(echecs_consecutifs=2)
+        )
+        db.commit()
+
+    def journal_indisponible(*args, **kwargs):
+        raise RuntimeError("journal indisponible")
+
+    monkeypatch.setattr(api_auth, "journaliser", journal_indisponible)
+    with TestClient(app) as client:
+        reference_agent = SimpleNamespace(id=agent_id)
+        defi = _defi(client, reference_agent)
+        response = _verifier(
+            client, reference_agent, cle, defi, visage, empreinte
+        )
+
+    assert response.status_code == 503
+    assert _echecs(agent_id) == 2
+    assert "AUTH_OK" not in _actions(agent_id)
+
+
+def test_p3_refuse_une_capture_classee_comme_attaque(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import auth as api_auth
+
+    monkeypatch.setattr(api_auth, "est_active", lambda: True)
+    monkeypatch.setattr(
+        api_auth.module_visage,
+        "evaluer_vivant",
+        lambda _: (SimpleNamespace(accepte=False), None),
+    )
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 401
+    assert _actions(agent.id) == ["AUTH_REFUS"]
+
+
+def test_p3_laisse_passer_un_visage_reel_et_reutilise_son_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api import auth as api_auth
+
+    import numpy as np
+
+    scores_transmis = []
+    monkeypatch.setattr(api_auth, "est_active", lambda: True)
+    monkeypatch.setattr(api_auth, "_charger_gabarits", lambda *_: {"VISAGE": b"gabarit"})
+    monkeypatch.setattr(api_auth.module_visage, "depuis_octets", lambda _: np.ones(512))
+    monkeypatch.setattr(api_auth.module_visage, "comparer", lambda *_: 0.8)
+    monkeypatch.setattr(
+        api_auth.module_visage,
+        "evaluer_vivant",
+        lambda _: (SimpleNamespace(accepte=True), np.ones(512)),
+    )
+
+    def accepter(gabarits, captures, scores_precalcules):
+        scores_transmis.append(scores_precalcules)
+        return SimpleNamespace(accepte=True)
+
+    monkeypatch.setattr(api_auth, "evaluer", accepter)
+    with SessionLocal() as db:
+        agent, cle, visage, empreinte = _seed_agent(
+            db,
+            avec_gabarits=False,
+            visage=VISAGE.read_bytes(),
+            empreinte=EMPREINTE.read_bytes(),
+        )
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(client, agent, cle, defi, visage, empreinte)
+
+    assert response.status_code == 200, response.text
+    assert scores_transmis == [{"VISAGE": 0.9}]
+    assert _actions(agent.id) == ["AUTH_OK"]
+
+
+def test_agent_inconnu_ne_gonfle_pas_le_journal_ni_les_echecs() -> None:
+    with TestClient(app) as client:
+        defi = client.post(
+            "/auth/defi", json={"agent_id": str(uuid4())}
+        )
+        verifier = client.post(
+            "/auth/verifier",
+            data={
+                "agent_id": str(uuid4()),
+                "nonce": "AA==",
+                "signature": "AA==",
+            },
+            files=_fichiers(b"visage", b"empreinte"),
+        )
+
+    assert defi.status_code == 401
+    assert verifier.status_code == 401
+    with SessionLocal() as db:
+        assert db.scalar(select(JournalAudit).limit(1)) is None
+
+
+def test_agent_suspendu_refuse_sans_incrementer_ses_echecs() -> None:
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, statut="SUSPENDU", avec_gabarits=False)
+
+    with TestClient(app) as client:
+        response = client.post("/auth/defi", json={"agent_id": agent.id})
+
+    assert response.status_code == 401
+    assert _echecs(agent.id) == 0
+
+
+def test_verrou_actif_non_prolonge_et_verrou_expire_repart_a_un(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.securite.etat_agent import enregistrer_echec
+
+    monkeypatch.setenv("AUTH_MAX_ECHECS", "3")
+    monkeypatch.setenv("AUTH_DUREE_VERROU", "600")
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, avec_gabarits=False)
+        agent_id = agent.id
+
+    with SessionLocal() as db:
+        agent = db.get(Agent, agent_id)
+        assert agent is not None
+        verrou_initial = datetime.now(UTC) + timedelta(seconds=300)
+        agent.echecs_consecutifs = 2
+        agent.verrouille_jusqua = verrou_initial
+        db.commit()
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 2
+        assert agent.verrouille_jusqua is not None
+        from app.securite.etat_agent import en_utc
+
+        assert en_utc(agent.verrouille_jusqua) == en_utc(verrou_initial)
+
+        agent.verrouille_jusqua = datetime.now(UTC) - timedelta(seconds=1)
+        agent.echecs_consecutifs = 2
+        db.commit()
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 1
+        assert agent.verrouille_jusqua is None
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 2
+        assert agent.verrouille_jusqua is None
+
+        enregistrer_echec(db, agent)
+        db.refresh(agent)
+        assert agent.echecs_consecutifs == 3
+        assert agent.verrouille_jusqua is not None
+        assert en_utc(agent.verrouille_jusqua) > datetime.now(UTC)
+
+
+def test_capture_trop_volumineuse_413_sans_consommer_le_nonce(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUTH_MAX_CAPTURE_BYTES", "10")
+    with SessionLocal() as db:
+        agent, cle, _, _ = _seed_agent(db, avec_gabarits=False)
+
+    with TestClient(app) as client:
+        defi = _defi(client, agent)
+        response = _verifier(
+            client,
+            agent,
+            cle,
+            defi,
+            b"x" * 11,
+            b"y" * 11,
+        )
+
+    assert response.status_code == 413
+    assert _echecs(agent.id) == 0
+    with SessionLocal() as db:
+        nonce_db = db.execute(
+            select(DefiNonce).where(
+                DefiNonce.nonce == base64.urlsafe_b64decode(defi["nonce"])
+            )
+        ).scalar_one()
+        assert nonce_db.utilise is False
+
+
+def test_limitation_de_debit_renvoie_429_et_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.securite.limitation import reinitialiser_limiteur
+
+    monkeypatch.setenv("RATE_LIMIT_AUTH_DEFI_MAX", "1")
+    with SessionLocal() as db:
+        agent, _, _, _ = _seed_agent(db, avec_gabarits=False)
+    with TestClient(app) as client:
+        premiere = client.post("/auth/defi", json={"agent_id": agent.id})
+        seconde = client.post("/auth/defi", json={"agent_id": agent.id})
+        reinitialiser_limiteur()
+        apres_reinitialisation = client.post(
+            "/auth/defi", json={"agent_id": agent.id}
+        )
+
+    assert premiere.status_code == 200
+    assert seconde.status_code == 429
+    assert int(seconde.headers["Retry-After"]) >= 1
+    assert apres_reinitialisation.status_code == 200

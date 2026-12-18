@@ -260,3 +260,7 @@ coverage/
 # Jeux de données biométriques : ne jamais les committer
 datasets/
 backend/datasets/
+
+# État local : réglages IDE et bases de développement SQLite.
+.vscode/
+backend/coffre_preuves*.db

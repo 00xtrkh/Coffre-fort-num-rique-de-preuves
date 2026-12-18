@@ -9,11 +9,17 @@ services:
       DB_HOST: db
       DB_PORT: "5432"
       INSIGHTFACE_ROOT: /app/models/insightface
+      JOURNAL_ANCHOR_FILE: /app/anchors/journal.jsonl
+      # Le backend vérifie les ancrages avec la clé publique ; la clé privée
+      # d'ancrage est réservée au worker.
+      JOURNAL_ANCHOR_SIGNING_KEY: ""
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./frontend/public/demo:/app/demo:ro
+      - proof_storage:/app/storage
       - insightface_models:/app/models/insightface
+      - audit_anchors:/app/anchors:ro
     depends_on:
       db:
         condition: service_healthy
@@ -31,6 +37,40 @@ services:
     ports:
       - "127.0.0.1:5173:80"
     depends_on:
+      backend:
+        condition: service_healthy
+
+  audit-anchor-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      # Isolation : le worker ne reçoit que les secrets nécessaires à l'ancrage
+      # (base, signature d'ancrage et clés publiques de vérification). Il ne
+      # reçoit ni JWT_SECRET, ni clés AES, ni clé privée du journal.
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?Renseignez POSTGRES_DB dans .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Renseignez POSTGRES_USER dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseignez POSTGRES_PASSWORD dans .env}
+      JOURNAL_SIGNING_KEY_ID: ${JOURNAL_SIGNING_KEY_ID:-default}
+      JOURNAL_VERIFYING_KEY: ${JOURNAL_VERIFYING_KEY:-}
+      JOURNAL_VERIFYING_KEYS: ${JOURNAL_VERIFYING_KEYS:-}
+      JOURNAL_LEGACY_VERIFYING_KEY: ${JOURNAL_LEGACY_VERIFYING_KEY:-}
+      JOURNAL_ANCHOR_SIGNING_KEY: ${JOURNAL_ANCHOR_SIGNING_KEY:?Renseignez JOURNAL_ANCHOR_SIGNING_KEY dans .env}
+      JOURNAL_ANCHOR_SIGNING_KEY_ID: ${JOURNAL_ANCHOR_SIGNING_KEY_ID:-anchor-default}
+      JOURNAL_ANCHOR_VERIFYING_KEY: ${JOURNAL_ANCHOR_VERIFYING_KEY:-}
+      JOURNAL_ANCHOR_VERIFYING_KEYS: ${JOURNAL_ANCHOR_VERIFYING_KEYS:-}
+      JOURNAL_ANCHOR_FILE: /app/anchors/journal.jsonl
+      JOURNAL_ANCHOR_INTERVAL_SECONDS: ${JOURNAL_ANCHOR_INTERVAL_SECONDS:-60}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    command: ["python", "-m", "scripts.worker_ancrage"]
+    restart: unless-stopped
+    volumes:
+      - audit_anchors:/app/anchors
+    depends_on:
+      db:
+        condition: service_healthy
       backend:
         condition: service_healthy
 
@@ -53,4 +93,6 @@ services:
 
 volumes:
   postgres_data:
+  proof_storage:
   insightface_models:
+  audit_anchors:

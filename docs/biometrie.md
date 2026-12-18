@@ -24,12 +24,20 @@ Ce n'est **pas** un échec d'authentification : ne pas incrémenter le compteur 
 | `visage.comparer(gabarit, descripteur)` | deux vecteurs | `float` entre -1 et 1 (similarité cosinus) |
 | `visage.vers_octets(v)` / `visage.depuis_octets(b)` | vecteur / octets | octets à chiffrer / vecteur |
 
-## Empreinte (OpenCV : Gabor + ORB + RANSAC)
+À l'authentification F2, `visage.evaluer_vivant(image)` passe aussi la capture au
+détecteur passif MiniFASNet-V2. Ce contrôle anti-présentation ne remplace pas ArcFace :
+ArcFace compare l'identité, MiniFASNet estime si l'image semble réelle ou provient d'une
+attaque de présentation. Voir [`detection_vivant.md`](detection_vivant.md) pour le modèle,
+le seuil de départ et les limites.
+
+## Empreinte (SourceAFIS : minuties)
+
+Java 17+ et les bibliothèques SourceAFIS sont nécessaires : voir `docs/sourceafis.md`.
 
 | Fonction | Entrée | Sortie |
 | --- | --- | --- |
 | `empreinte.controler_qualite(image)` | image | rien, ou lève `QualiteInsuffisante` |
-| `empreinte.extraire(image)` | image | `DescripteurEmpreinte` (points + descripteurs ORB) |
+| `empreinte.extraire(image)` | image | `DescripteurEmpreinte` (gabarit de minuties SourceAFIS) |
 | `empreinte.creer_gabarit(images)` | liste d'images (enrôlement) | liste de `DescripteurEmpreinte` |
 | `empreinte.comparer_gabarit(gabarit, descripteur)` | gabarit + capture | `float` entre 0 et 1 (meilleur score) |
 | `empreinte.vers_octets(g)` / `empreinte.depuis_octets(b)` | gabarit / octets | octets à chiffrer / gabarit |

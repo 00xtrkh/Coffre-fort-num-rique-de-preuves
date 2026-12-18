@@ -6,13 +6,11 @@ from sqlalchemy.orm import Session
 from .database import Preuve
 from .fichiers import FichierPreuveError, chiffrer_fichier, dechiffrer_et_verifier
 
-MAX_TAILLE_PREUVE = 25 * 1024 * 1024
+MAX_TAILLE_PREUVE = 5 * 1024 * 1024
 TYPES_AUTORISES = {
-    "application/octet-stream",
-    "application/pdf",
     "image/jpeg",
     "image/png",
-    "text/plain",
+    "application/pdf",
 }
 
 
@@ -22,7 +20,7 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
     # F3 demande de contrôler le type et la taille avant le stockage.
     if fichier.content_type not in TYPES_AUTORISES:
         raise FichierPreuveError("Type de fichier non autorisé")
-    contenu = await fichier.read()
+    contenu = await fichier.read(MAX_TAILLE_PREUVE + 1)
     if not contenu:
         raise FichierPreuveError("Le fichier est vide")
     if len(contenu) > MAX_TAILLE_PREUVE:
@@ -46,12 +44,12 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
         iv_cle=iv_cle,
     )
     db.add(preuve)
-    db.commit()
-    db.refresh(preuve)
     return preuve
 
 
-def consulter_preuve(db: Session, preuve: Preuve) -> bytes:
+def consulter_preuve(
+    db: Session, preuve: Preuve, *, commit_on_integrity: bool = True
+) -> bytes:
     """Vérifie l'intégrité puis retourne le contenu déchiffré."""
 
     # F4 exige que le hash soit recalculé avant de servir le fichier.
@@ -62,9 +60,11 @@ def consulter_preuve(db: Session, preuve: Preuve) -> bytes:
             preuve.iv,
             preuve.iv_cle,
             preuve.hash_sha256,
+            preuve.id,
         )
     except FichierPreuveError:
         preuve.statut = "SUSPECTE"
-        db.commit()
+        if commit_on_integrity:
+            db.commit()
         raise
     return contenu

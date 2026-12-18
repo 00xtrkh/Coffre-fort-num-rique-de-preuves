@@ -1,125 +1,215 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-export default function Preuves({ jetonAgent }) {
-  const [fichier, setFichier] = useState(null);
-  const [recu, setRecu] = useState(null);
-  const [preuveId, setPreuveId] = useState("");
-  const [telechargement, setTelechargement] = useState(null);
-  const [message, setMessage] = useState("");
+import { preuvesApi } from "./preuvesApi.js";
+import { Alert, Badge, Button, Card, Field, Icon } from "./Ui.jsx";
+
+function DateCourte({ valeur }) {
+  if (!valeur) return "—";
+  return new Intl.DateTimeFormat("fr-FR", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(valeur));
+}
+
+function telecharger(blob, nom) {
+  const url = URL.createObjectURL(blob);
+  const lien = document.createElement("a");
+  lien.href = url;
+  lien.download = nom;
+  document.body.appendChild(lien);
+  lien.click();
+  lien.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function Preuves({ session }) {
+  const [preuves, setPreuves] = useState([]);
+  const [fichiers, setFichiers] = useState([]);
+  const [recus, setRecus] = useState([]);
+  const [chargement, setChargement] = useState(false);
+  const [initialisation, setInitialisation] = useState(true);
   const [erreur, setErreur] = useState("");
-  const [occupe, setOccupe] = useState(false);
+  const [succes, setSucces] = useState("");
+  const formulaireRef = useRef(null);
+  const peutConsulter = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
+  const peutDeposer = session?.role === "DEPOSANT" && session?.charge?.portee === "COMPLETE";
+  const porteeValide = ["COMPLETE", "CONSULTATION"].includes(session?.charge?.portee);
 
-  function entetes() {
-    return { Authorization: `Bearer ${jetonAgent}` };
-  }
-
-  async function deposer() {
-    setMessage("");
-    setErreur("");
-    setRecu(null);
-    setOccupe(true);
+  const actualiser = useCallback(async ({ effacerErreur = true } = {}) => {
+    if (!session?.jeton || !peutConsulter || !porteeValide) {
+      setPreuves([]);
+      setInitialisation(false);
+      return;
+    }
+    if (effacerErreur) setErreur("");
     try {
-      if (!fichier) throw new Error("Sélectionnez une preuve.");
-      const formulaire = new FormData();
-      formulaire.append("fichier", fichier);
-      const reponse = await fetch("/preuves", {
-        method: "POST",
-        headers: entetes(),
-        body: formulaire,
-      });
-      const corps = await reponse.json();
-      if (!reponse.ok) throw new Error(corps.detail || "Dépôt refusé.");
-      setRecu(corps);
-      setPreuveId(corps.id);
-      setMessage("Preuve déposée et chiffrée.");
+      setPreuves(await preuvesApi.lister(session));
     } catch (error) {
       setErreur(error.message);
     } finally {
-      setOccupe(false);
+      setInitialisation(false);
+    }
+  }, [session, peutConsulter, porteeValide]);
+
+  useEffect(() => {
+    setInitialisation(true);
+    void actualiser();
+  }, [actualiser]);
+
+  async function deposer(event) {
+    event.preventDefault();
+    if (fichiers.length === 0) return;
+    setErreur("");
+    setSucces("");
+    setRecus([]);
+    setChargement(true);
+    try {
+      const resultats = [];
+      for (const fichier of fichiers) {
+        resultats.push(await preuvesApi.deposer(session, fichier));
+        setRecus([...resultats]);
+      }
+      setSucces(`${resultats.length} preuve${resultats.length > 1 ? "s" : ""} chiffrée${resultats.length > 1 ? "s" : ""} et ajoutée${resultats.length > 1 ? "s" : ""} au coffre.`);
+      setFichiers([]);
+      formulaireRef.current?.reset();
+      await actualiser();
+    } catch (error) {
+      setErreur(error.message);
+    } finally {
+      setChargement(false);
     }
   }
 
-  async function consulter() {
-    setMessage("");
+  async function consulter(preuve) {
     setErreur("");
-    setTelechargement(null);
-    setOccupe(true);
+    setSucces("");
+    setChargement(true);
     try {
-      if (!preuveId.trim()) throw new Error("Renseignez l'identifiant de la preuve.");
-      const reponse = await fetch(`/preuves/${encodeURIComponent(preuveId.trim())}`, {
-        headers: entetes(),
-      });
-      if (reponse.status === 409) {
-        const corps = await reponse.json();
-        throw new Error(corps.detail || "ALERTE_INTEGRITE");
-      }
-      if (!reponse.ok) {
-        const corps = await reponse.json();
-        throw new Error(corps.detail || "Consultation refusée.");
-      }
-      const blob = await reponse.blob();
-      const url = URL.createObjectURL(blob);
-      setTelechargement({ url, nom: reponse.headers.get("content-disposition") || "preuve" });
-      setMessage("Intégrité vérifiée : la preuve peut être téléchargée.");
+      const resultat = await preuvesApi.consulter(session, preuve.id);
+      telecharger(resultat.blob, resultat.filename || preuve.nom_fichier);
+      setSucces(`Intégrité vérifiée. Téléchargement de « ${preuve.nom_fichier} » lancé.`);
     } catch (error) {
-      setErreur(error.message);
+      if (error.message.includes("ALERTE_INTEGRITE")) {
+        setErreur(`ALERTE D’INTÉGRITÉ : « ${preuve.nom_fichier} » est suspecte. Le fichier n’a pas été téléchargé.`);
+        await actualiser({ effacerErreur: false });
+      } else {
+        setErreur(error.message);
+      }
     } finally {
-      setOccupe(false);
+      setChargement(false);
     }
   }
 
   return (
-    <main>
-      <header>
-        <h1>Preuves judiciaires (F3/F4)</h1>
-        <p className="hint">
-          Le dépôt calcule un SHA-256 et chiffre le fichier. La consultation
-          vérifie l'intégrité avant de servir le contenu.
-        </p>
-      </header>
+    <>
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Preuves</h1>
+        </div>
+        <div className="row">
+          <Badge tone="info">F3</Badge>
+          <Badge tone="info">F4</Badge>
+        </div>
+      </div>
 
-      <section className="carte">
-        <h2>F3 — Déposer une preuve</h2>
-        <label htmlFor="preuveFichier">Fichier de preuve</label>
-        <input
-          id="preuveFichier"
-          type="file"
-          onChange={(event) => setFichier(event.target.files?.[0] || null)}
-        />
-        <button type="button" onClick={deposer} disabled={occupe}>
-          Déposer et chiffrer
-        </button>
-        {recu && (
-          <div className="ok">
-            <p>Preuve créée : {recu.id}</p>
-            <p>SHA-256 : {recu.hash_sha256}</p>
+      {!session?.jeton ? (
+        <Alert tone="warning" title="Connexion requise">Connectez-vous pour déposer ou consulter les preuves.</Alert>
+      ) : !peutConsulter || !porteeValide ? (
+        <Alert tone="warning" title="Accès réservé">Les rôles Déposant et Enquêteur peuvent consulter les preuves. Le dépôt requiert une session complète de Déposant.</Alert>
+      ) : (
+        <div className="stack">
+          {erreur && <Alert tone="danger" title={erreur.includes("ALERTE") ? "Preuve suspecte" : "Opération impossible"}>{erreur}</Alert>}
+          {succes && <Alert tone="success">{succes}</Alert>}
+
+          {peutDeposer && (
+            <Card title="Déposer une preuve" icon="download" subtitle="Les fichiers acceptés sont chiffrés avant leur écriture sur le stockage.">
+              <form ref={formulaireRef} className="f5-form" onSubmit={deposer}>
+                <Field label="Fichiers" htmlFor="preuve-fichier" hint="Formats autorisés : JPG, PNG et PDF (5 Mo maximum par fichier).">
+                  <input
+                    id="preuve-fichier"
+                    type="file"
+                    accept="image/jpeg,image/png,application/pdf"
+                    multiple
+                    onChange={(event) => setFichiers(Array.from(event.target.files || []))}
+                  />
+                </Field>
+                <Field label="Dossier" htmlFor="preuve-dossier" hint="Le navigateur transmet chaque fichier du dossier séparément.">
+                  <input
+                    id="preuve-dossier"
+                    type="file"
+                    accept="image/jpeg,image/png,application/pdf"
+                    webkitdirectory=""
+                    directory=""
+                    multiple
+                    onChange={(event) => setFichiers(Array.from(event.target.files || []))}
+                  />
+                </Field>
+                <p className="muted">{fichiers.length ? `${fichiers.length} fichier${fichiers.length > 1 ? "s" : ""} sélectionné${fichiers.length > 1 ? "s" : ""}` : "Aucun fichier sélectionné."}</p>
+                <Button type="submit" icon="lock" disabled={chargement || !fichiers.length}>
+                  {chargement ? "Traitement…" : "Chiffrer et déposer"}
+                </Button>
+              </form>
+              {recus.length > 0 && (
+                <div className="preuve-recu" role="status">
+                  <strong>Reçu de dépôt</strong>
+                  {recus.map((recu) => (
+                    <div key={recu.id}>
+                      <span>{recu.nom_fichier} · {recu.id}</span>
+                      <code className="mono">SHA-256 : {recu.hash_sha256}</code>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+
+          <Card
+            title="Preuves disponibles"
+            icon="shield"
+            subtitle="Le serveur vérifie le SHA-256 avant de transmettre le fichier déchiffré."
+            actions={<Button variant="secondary" size="sm" icon="refresh" onClick={actualiser} disabled={chargement}>Actualiser</Button>}
+          >
+            {initialisation ? (
+              <p className="muted">Chargement des preuves…</p>
+            ) : preuves.length === 0 ? (
+              <p className="muted">Aucune preuve enregistrée.</p>
+            ) : (
+              <div className="preuve-list">
+                {preuves.map((preuve) => {
+                  const suspecte = preuve.statut === "SUSPECTE";
+                  return (
+                    <article className={`preuve-item ${suspecte ? "preuve-suspecte" : ""}`} key={preuve.id}>
+                      <div className="preuve-meta">
+                        <div className="row">
+                          <strong>{preuve.nom_fichier}</strong>
+                          <Badge tone={suspecte ? "danger" : "success"}>{suspecte ? "SUSPECTE" : "INTÈGRE"}</Badge>
+                        </div>
+                        <span className="muted">Déposée le <DateCourte valeur={preuve.date_depot} /></span>
+                        <code className="mono">SHA-256 · {preuve.hash_sha256}</code>
+                      </div>
+                      <Button
+                        variant={suspecte ? "danger" : "secondary"}
+                        size="sm"
+                        icon={suspecte ? "alert" : "download"}
+                        onClick={() => consulter(preuve)}
+                        disabled={chargement || suspecte}
+                        aria-label={`Consulter ${preuve.nom_fichier}`}
+                      >
+                        {suspecte ? "Bloquée" : "Vérifier et télécharger"}
+                      </Button>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+
+          <div className="f5-confirm">
+            <Icon name="lock" />
+            <span>Une altération détectée bloque le téléchargement, marque la preuve comme suspecte et déclenche une entrée d’audit.</span>
           </div>
-        )}
-      </section>
-
-      <section className="carte">
-        <h2>F4 — Consulter une preuve</h2>
-        <label htmlFor="preuveId">Identifiant de la preuve</label>
-        <input
-          id="preuveId"
-          value={preuveId}
-          onChange={(event) => setPreuveId(event.target.value)}
-          placeholder="UUID reçu après le dépôt"
-        />
-        <button type="button" onClick={consulter} disabled={occupe}>
-          Vérifier et consulter
-        </button>
-        {telechargement && (
-          <p className="ok">
-            <a href={telechargement.url} download={telechargement.nom}>
-              Télécharger la preuve vérifiée
-            </a>
-          </p>
-        )}
-      </section>
-
-      {message && <p className="ok">{message}</p>}
-      {erreur && <p className="ko">Erreur : {erreur}</p>}
-    </main>
+        </div>
+      )}
+    </>
   );
 }

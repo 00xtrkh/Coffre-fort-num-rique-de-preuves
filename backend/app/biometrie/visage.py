@@ -17,6 +17,7 @@ import os
 import cv2
 import numpy as np
 
+from .anti_usurpation import ResultatVivacite
 from .erreurs import QualiteInsuffisante
 from .images import nettete
 
@@ -74,6 +75,18 @@ def _detecter_visage_unique(image: np.ndarray):
 def controler_qualite(image: np.ndarray) -> None:
     """Lève QualiteInsuffisante si l'image n'est pas exploitable."""
     _detecter_visage_unique(image)
+
+
+def evaluer_vivant(image: np.ndarray) -> tuple[ResultatVivacite, np.ndarray]:
+    """Évalue le vivant et renvoie le descripteur ArcFace de la même détection."""
+    from .anti_usurpation import evaluer as evaluer_anti_usurpation
+
+    # Une détection InsightFace sert au crop anti-fraude et à la comparaison ArcFace;
+    # cela évite d'exécuter deux fois le détecteur et le réseau d'identité.
+    visage = _detecter_visage_unique(image)
+    vivacite = evaluer_anti_usurpation(image, visage.bbox)
+    descripteur = np.asarray(visage.normed_embedding, dtype=np.float32)
+    return vivacite, descripteur
 
 
 def extraire(image: np.ndarray) -> np.ndarray:

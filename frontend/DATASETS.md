@@ -12,7 +12,7 @@ jeux de données de recherche, utilisés uniquement pour la démonstration acad�
 
 - Ces images servent à illustrer le parcours F2 (défi, signature, fusion, JWT).
 - Le visage est comparé avec **InsightFace/ArcFace** et l'empreinte avec
-  **OpenCV (Gabor + ORB + RANSAC)**. La démonstration réutilise le même fichier à
+  **SourceAFIS (minuties)**. La démonstration réutilise le même fichier à
   l'enrôlement et à l'authentification ; avec des captures différentes de la même
   personne, le score baisse naturellement et le seuil doit être calibré (F9).
 - Ne pas réutiliser ces données hors du cadre pédagogique. Pour un déploiement réel,

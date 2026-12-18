@@ -26,6 +26,15 @@ def _secret() -> str:
     return secret
 
 
+def valider_secret_jeton() -> None:
+    """Refuse au démarrage un secret HMAC absent ou trop court."""
+    secret = os.getenv("JWT_SECRET")
+    if not secret or len(secret) < 32:
+        raise ValueError(
+            "JWT_SECRET doit être défini et contenir au moins 32 caractères"
+        )
+
+
 def creer_jeton(
     agent,
     *,

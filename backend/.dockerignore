@@ -40,5 +40,7 @@
 **/dist
 **/htmlcov
 **/.coverage*
+**/*.db
+**/*.db-journal
 **/node_modules
 .git

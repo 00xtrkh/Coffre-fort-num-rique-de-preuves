@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { preuvesApi } from "./preuvesApi.js";
+import { peutConsulterPreuves, peutDeposerPreuves } from "./sessionPolicy.js";
 import { Alert, Badge, Button, Card, Field, Icon } from "./Ui.jsx";
 
 function DateCourte({ valeur }) {
@@ -31,12 +32,11 @@ export default function Preuves({ session }) {
   const [erreur, setErreur] = useState("");
   const [succes, setSucces] = useState("");
   const formulaireRef = useRef(null);
-  const peutConsulter = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
-  const peutDeposer = session?.role === "DEPOSANT" && session?.charge?.portee === "COMPLETE";
-  const porteeValide = ["COMPLETE", "CONSULTATION"].includes(session?.charge?.portee);
+  const peutConsulter = peutConsulterPreuves(session);
+  const peutDeposer = peutDeposerPreuves(session);
 
   const actualiser = useCallback(async ({ effacerErreur = true } = {}) => {
-    if (!session?.jeton || !peutConsulter || !porteeValide) {
+    if (!peutConsulter) {
       setPreuves([]);
       setInitialisation(false);
       return;
@@ -49,7 +49,7 @@ export default function Preuves({ session }) {
     } finally {
       setInitialisation(false);
     }
-  }, [session, peutConsulter, porteeValide]);
+  }, [session, peutConsulter]);
 
   useEffect(() => {
     setInitialisation(true);
@@ -114,7 +114,7 @@ export default function Preuves({ session }) {
 
       {!session?.jeton ? (
         <Alert tone="warning" title="Connexion requise">Connectez-vous pour déposer ou consulter les preuves.</Alert>
-      ) : !peutConsulter || !porteeValide ? (
+      ) : !peutConsulter ? (
         <Alert tone="warning" title="Accès réservé">Les rôles Déposant et Enquêteur peuvent consulter les preuves. Le dépôt requiert une session complète de Déposant.</Alert>
       ) : (
         <div className="stack">

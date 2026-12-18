@@ -479,7 +479,10 @@ par la modalité la plus forte ; la règle « ET » exige que les deux soient co
 - Sujets chimériques : visage et empreinte viennent de personnes différentes (pratique
   courante, mais ce n'est pas une vraie base multimodale).
 - LFW : photos de presse (biais d'âge, de genre et d'origine, éclairage non contrôlé).
-- Aucune détection du vivant : une photo présentée à la caméra n'est pas détectée.
+- Évaluation limitée aux captures authentiques : F9 ne mesure pas les attaques de
+  présentation. Le contrôle passif P3 (MiniFASNet-V2, seuil initial) est évalué
+  séparément et ne garantit pas contre toutes les attaques
+  (voir `docs/detection_vivant.md`).
 """
     (args.sortie / "rapport.md").write_text(rapport, encoding="utf-8")
 

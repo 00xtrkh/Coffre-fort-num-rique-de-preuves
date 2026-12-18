@@ -75,11 +75,22 @@ Depuis le dossier `backend`, lancez le test avec la commande suivante.
 ..\.venv\Scripts\python.exe -m pytest
 ```
 
+Les tests et le build du frontend s’exécutent depuis `frontend` (Node 24) ; la CI les lance aussi.
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
 ## Interface F2 (React + Vite)
 
 L’écran d’authentification F2 se trouve dans `frontend/`. Il permet d’obtenir un défi, de capturer un visage (caméra ou fichier) et une empreinte, de signer le nonce avec la clé Ed25519 de l’agent via WebCrypto, puis d’afficher le JWT. La signature WebCrypto Ed25519 exige `localhost` ou HTTPS.
 
 P3 ajoute une vérification passive du vivant du visage par MiniFASNet-V2 (ONNX, CPU) avant ArcFace. Le modèle analyse la capture signée et distingue une présentation réelle des attaques. Il est complémentaire à la reconnaissance faciale et ne constitue pas une garantie contre toutes les attaques. Son seuil initial et ses limites sont décrits dans [`docs/detection_vivant.md`](docs/detection_vivant.md).
+
+La session JWT est conservée dans `sessionStorage` pour survivre à un rechargement du même onglet ; elle est effacée à la déconnexion, à l’expiration ou si sa structure est invalide ou incohérente. La navigation n’affiche que les écrans autorisés par le rôle et la portée : **Enrôlement** pour un `ADMINISTRATEUR` en portée `COMPLETE`, **Preuves** pour `DEPOSANT`/`ENQUETEUR` (portée `COMPLETE` ou `CONSULTATION`), **Transfert et export** pour une portée `COMPLETE`, **Vérification audit** pour `AUDITEUR`/`ADMINISTRATEUR` en portée `COMPLETE`. Le bouton **Se déconnecter** efface la session ; sur un poste partagé, déconnectez-vous ou fermez l’onglet.
 
 En développement, démarrez le backend sur le port 8000 puis le frontend.
 
@@ -131,7 +142,7 @@ Routes exposées :
 - `POST /auth/alternatif/{demande_id}/valider` (JWT biométrique du second agent)
 - `POST /auth/alternatif/verifier`
 
-L’onglet **Mode dégradé (F8)** du frontend suit ces trois étapes. Le script de démonstration configure aussi un mot de passe et un secret TOTP et affiche l’URI otpauth :
+L’onglet **Mode dégradé (F8)** du frontend suit ces trois étapes. Lorsque la vérification échoue après l’envoi de la requête, l’écran efface le défi courant et invite à en obtenir un nouveau : le serveur a pu consommer le nonce, et le pas TOTP associé. Le script de démonstration configure aussi un mot de passe et un secret TOTP et affiche l’URI otpauth :
 
 ```bash
 docker compose exec backend python -m scripts.creer_agent_demo

@@ -69,7 +69,7 @@ Le stockage d’ancrage local est distinct du volume PostgreSQL mais reste sous 
 
 Le parcours API F3/F4 est automatisé dans `backend/tests/test_preuves.py` : dépôt et hash du reçu, refus de rôle, refus de portée, annulation si l’audit échoue, téléchargement intact, blocage d’un octet altéré et statut suspect. Les appels de l’interface F3/F4 sont couverts dans `frontend/test/preuvesApi.test.js`.
 
-Lors de la vérification de cette version, la suite backend a donné **146 réussites et 17 tests ignorés**; les tests frontend ont donné **17 réussites**, et le build Vite s’est terminé sans erreur. Les tests PostgreSQL sont ignorés sans URL de base de test dédiée; les tests biométriques dépendant des captures/modèle sont également conditionnels. Ces résultats ne remplacent pas les vérifications de déploiement ni une revue par un autre membre.
+Lors de la vérification de cette version (P2), la suite backend exécutée dans l’image Docker a donné **269 réussites et 8 tests ignorés**; les tests frontend (`npm test`) ont donné **34 réussites**, et le build Vite s’est terminé sans erreur. Les tests PostgreSQL restent ignorés sans `TEST_POSTGRESQL_URL` dédiée; les tests biométriques dépendant des captures/modèle sont également conditionnels. Ces résultats ne remplacent pas la vérification sous PostgreSQL/Compose ni une revue par un autre membre.
 
 ## Références
 

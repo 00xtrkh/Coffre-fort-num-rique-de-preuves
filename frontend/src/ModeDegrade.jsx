@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { decoderChargeJwt, signerNonce } from "./crypto.js";
+import { peutValiderAlternatif } from "./sessionPolicy.js";
+import { etatApresEchecVerification } from "./verificationPolicy.js";
 import {
   Alert,
   Badge,
@@ -25,18 +27,24 @@ export default function ModeDegrade({ session, onSession }) {
   const [motDePasse, setMotDePasse] = useState("");
   const [codeTotp, setCodeTotp] = useState("");
   const [nonce, setNonce] = useState("");
-  const [sessionDegradee, setSessionDegradee] = useState(null);
   const [erreur, setErreur] = useState("");
   const [occupe, setOccupe] = useState(false);
 
+  const sessionRestreinte =
+    session?.jeton &&
+    (session?.charge?.acces_alternatif === true ||
+      session?.charge?.portee === "CONSULTATION")
+      ? session
+      : null;
+
   useEffect(() => {
-    if (session?.jeton) setValidateurJeton(session.jeton);
+    setValidateurJeton(peutValiderAlternatif(session) ? session.jeton : "");
   }, [session]);
 
   const approuvee =
     resultatValidation?.statut === "APPROUVEE" ||
     demande?.statut === "APPROUVEE";
-  const etape = sessionDegradee
+  const etape = sessionRestreinte
     ? 3
     : approuvee
       ? 2
@@ -48,7 +56,6 @@ export default function ModeDegrade({ session, onSession }) {
     setErreur("");
     setDemande(null);
     setResultatValidation(null);
-    setSessionDegradee(null);
     setOccupe(true);
     try {
       if (!demandeurId.trim()) throw new Error("Renseignez l'agent.");
@@ -71,7 +78,6 @@ export default function ModeDegrade({ session, onSession }) {
   async function valider(decision) {
     setErreur("");
     setResultatValidation(null);
-    setSessionDegradee(null);
     setOccupe(true);
     try {
       if (!demandeId.trim()) throw new Error("Renseignez la demande.");
@@ -99,7 +105,6 @@ export default function ModeDegrade({ session, onSession }) {
 
   async function obtenirDefi() {
     setErreur("");
-    setSessionDegradee(null);
     setOccupe(true);
     try {
       if (!demandeurId.trim()) throw new Error("Renseignez l'agent.");
@@ -120,8 +125,8 @@ export default function ModeDegrade({ session, onSession }) {
 
   async function finaliser() {
     setErreur("");
-    setSessionDegradee(null);
     setOccupe(true);
+    let requeteEnvoyee = false;
     try {
       if (!demandeurId.trim()) throw new Error("Renseignez l'agent.");
       if (!demandeId.trim()) throw new Error("Renseignez la demande.");
@@ -139,18 +144,30 @@ export default function ModeDegrade({ session, onSession }) {
       formulaire.append("mot_de_passe", motDePasse);
       formulaire.append("code_totp", codeTotp.trim());
 
+      requeteEnvoyee = true;
       const reponse = await fetch("/auth/alternatif/verifier", {
         method: "POST",
         body: formulaire,
       });
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Accès refusé.");
-      const sessionLimitee = { ...corps, charge: decoderChargeJwt(corps.jeton) };
-      setSessionDegradee(sessionLimitee);
+      const sessionLimitee = {
+        ...corps,
+        expireDans: corps.expire_dans,
+        charge: decoderChargeJwt(corps.jeton),
+      };
       onSession?.(sessionLimitee);
       setNonce("");
     } catch (error) {
-      setErreur(error.message);
+      const etat = etatApresEchecVerification({
+        message: error.message,
+        requeteEnvoyee,
+      });
+      if (etat.effacerDefi) {
+        // Le nonce et le pas TOTP sont consommés dès que la requête atteint le serveur.
+        setNonce("");
+      }
+      setErreur(etat.erreur);
     } finally {
       setOccupe(false);
     }
@@ -223,7 +240,7 @@ export default function ModeDegrade({ session, onSession }) {
           <Field
             label="JWT du second agent"
             htmlFor="validateurJeton"
-            hint="Depuis l'onglet Biométrie."
+            hint="JWT d'un second agent DEPOSANT ou ENQUETEUR en portée complète (onglet Biométrie)."
           >
             <textarea
               id="validateurJeton"
@@ -315,12 +332,12 @@ export default function ModeDegrade({ session, onSession }) {
           title="Session restreinte"
           icon="lock"
           actions={
-            <Badge tone={sessionDegradee ? "warning" : "neutral"}>
-              {sessionDegradee ? "Restreinte" : "Aucune"}
+            <Badge tone={sessionRestreinte ? "warning" : "neutral"}>
+              {sessionRestreinte ? "Restreinte" : "Aucune"}
             </Badge>
           }
         >
-          {sessionDegradee ? (
+          {sessionRestreinte ? (
             <div className="result">
               <div className="session-banner">
                 <Icon name="alert" size={18} />
@@ -331,17 +348,19 @@ export default function ModeDegrade({ session, onSession }) {
               </div>
               <dl className="kv">
                 <dt>Rôle</dt>
-                <dd>{sessionDegradee.role}</dd>
+                <dd>{sessionRestreinte.role}</dd>
                 <dt>Agent</dt>
-                <dd>{sessionDegradee.pseudonyme}</dd>
+                <dd>{sessionRestreinte.pseudonyme}</dd>
                 <dt>Validité</dt>
-                <dd>{sessionDegradee.expire_dans} s</dd>
+                <dd>
+                  {sessionRestreinte.expireDans ?? sessionRestreinte.expire_dans} s
+                </dd>
               </dl>
               <div className="row-between">
                 <span className="muted">JWT</span>
-                <CopyButton value={sessionDegradee.jeton} />
+                <CopyButton value={sessionRestreinte.jeton} />
               </div>
-              <pre className="jwt">{sessionDegradee.jeton}</pre>
+              <pre className="jwt">{sessionRestreinte.jeton}</pre>
             </div>
           ) : (
             <p className="muted">Aucune session restreinte.</p>

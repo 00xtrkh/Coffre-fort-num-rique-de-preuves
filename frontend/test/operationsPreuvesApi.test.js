@@ -2,7 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { operationsPreuvesApi } from "../src/operationsPreuvesApi.js";
-import { peutDemanderF5 } from "../src/operationsPreuvesPolicy.js";
+import {
+  peutAccederF5,
+  peutDeciderF5,
+  peutDemanderF5,
+  peutLireGlobalementF5,
+} from "../src/operationsPreuvesPolicy.js";
 
 const session = { jeton: "jwt-de-test" };
 
@@ -11,6 +16,28 @@ test("l’interface autorise les demandes F5 aux déposants et enquêteurs déte
   assert.equal(peutDemanderF5("ENQUETEUR"), true);
   assert.equal(peutDemanderF5("AUDITEUR"), false);
   assert.equal(peutDemanderF5("ADMINISTRATEUR"), false);
+});
+
+test("l’accès F5 exige une portée complète et un rôle autorisé", () => {
+  for (const role of ["DEPOSANT", "ENQUETEUR", "AUDITEUR", "ADMINISTRATEUR"]) {
+    assert.equal(
+      peutAccederF5({ jeton: "j", role, charge: { portee: "COMPLETE" } }),
+      true,
+    );
+    assert.equal(
+      peutAccederF5({ jeton: "j", role, charge: { portee: "CONSULTATION" } }),
+      false,
+    );
+  }
+  assert.equal(
+    peutAccederF5({ jeton: "j", role: "INCONNU", charge: { portee: "COMPLETE" } }),
+    false,
+  );
+  assert.equal(peutAccederF5(null), false);
+  assert.equal(peutDeciderF5("DEPOSANT"), true);
+  assert.equal(peutDeciderF5("AUDITEUR"), false);
+  assert.equal(peutLireGlobalementF5("ADMINISTRATEUR"), true);
+  assert.equal(peutLireGlobalementF5("ENQUETEUR"), false);
 });
 
 test("une demande transfère le motif et les identifiants métier avec le JWT", async () => {

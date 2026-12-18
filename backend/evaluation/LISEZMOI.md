@@ -73,7 +73,16 @@ vérifie que le seuil livré est bien celui qui a été mesuré.
 
 ## Test de présentation (spoofing)
 
-À faire à la main pendant la démo et à noter dans le rapport : présenter à la caméra une
-**photo** du visage d'un agent enrôlé (écran de téléphone ou impression). Le système n'a pas
-de détection du vivant : la photo est attendue comme **acceptée** si l'empreinte correspond.
-C'est une limite à documenter.
+F9 mesure uniquement les taux FAR/FRR/EER sur des captures authentiques LFW et FVC2002 ;
+il ne mesure pas les attaques de présentation. Le contrôle passif du vivant P3
+(MiniFASNet-V2) est exécuté par F2 avant ArcFace : présenter une **photo** imprimée ou
+affichée sur un écran est censé être refusé (`AUTH_REFUS`), sans garantie contre toutes
+les attaques. Le seuil `FACE_LIVENESS_MIN_SCORE` est un point de départ non calibré et
+`FACE_LIVENESS_ENABLED=false` désactive le contrôle (configuration de démonstration
+uniquement).
+
+À faire à la main pendant la démo et à noter séparément, sans le présenter comme un
+résultat de F9 : tester des photos imprimées et des écrans avec plusieurs agents et
+conditions d'éclairage. Une acceptation inattendue ou un rejet légitime doit être
+rapporté ; les limites sont documentées dans
+[`docs/detection_vivant.md`](../../docs/detection_vivant.md).

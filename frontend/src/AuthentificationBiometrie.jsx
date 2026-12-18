@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { decoderChargeJwt, signerCaptures } from "./crypto.js";
+import { etatApresEchecVerification } from "./verificationPolicy.js";
 import {
   Alert,
   Badge,
@@ -12,7 +13,7 @@ import {
   IconLink,
 } from "./Ui.jsx";
 
-export default function AuthentificationBiometrie({ onSession }) {
+export default function AuthentificationBiometrie({ session, onSession }) {
   const [agentId, setAgentId] = useState("");
   const [graine, setGraine] = useState("");
   const [nonce, setNonce] = useState("");
@@ -23,7 +24,6 @@ export default function AuthentificationBiometrie({ onSession }) {
   const [cameraActive, setCameraActive] = useState(false);
   const [occupe, setOccupe] = useState(false);
   const [erreur, setErreur] = useState("");
-  const [resultat, setResultat] = useState(null);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -47,7 +47,6 @@ export default function AuthentificationBiometrie({ onSession }) {
 
   async function obtenirDefi() {
     setErreur("");
-    setResultat(null);
     setDefiEtat("…");
     setOccupe(true);
     try {
@@ -103,7 +102,6 @@ export default function AuthentificationBiometrie({ onSession }) {
 
   async function authentifier() {
     setErreur("");
-    setResultat(null);
     setOccupe(true);
     let requeteEnvoyee = false;
     try {
@@ -136,26 +134,27 @@ export default function AuthentificationBiometrie({ onSession }) {
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Authentification refusée.");
 
-      const session = {
+      const nouvelleSession = {
         role: corps.role,
         pseudonyme: corps.pseudonyme,
         jeton: corps.jeton,
         expireDans: corps.expire_dans,
         charge: decoderChargeJwt(corps.jeton),
       };
-      setResultat(session);
-      onSession?.(session);
+      onSession?.(nouvelleSession);
       setNonce("");
       setDefiEtat("");
     } catch (error) {
-      if (requeteEnvoyee) {
+      const etat = etatApresEchecVerification({
+        message: error.message,
+        requeteEnvoyee,
+      });
+      if (etat.effacerDefi) {
         // Le nonce est consommé dès qu'une requête est parvenue au serveur.
         setNonce("");
         setDefiEtat("");
-        setErreur(`${error.message} — obtenez un nouveau défi pour réessayer.`);
-      } else {
-        setErreur(error.message);
       }
+      setErreur(etat.erreur);
     } finally {
       setOccupe(false);
     }
@@ -283,32 +282,32 @@ export default function AuthentificationBiometrie({ onSession }) {
             title="Session"
             icon="lock"
             actions={
-              resultat ? (
+              session?.jeton ? (
                 <Badge tone="success">Active</Badge>
               ) : (
                 <Badge tone="neutral">Aucune</Badge>
               )
             }
           >
-            {resultat ? (
+            {session?.jeton ? (
               <div className="result">
                 <dl className="kv">
                   <dt>Rôle</dt>
-                  <dd>{resultat.role}</dd>
+                  <dd>{session.role}</dd>
                   <dt>Agent</dt>
-                  <dd>{resultat.pseudonyme}</dd>
+                  <dd>{session.pseudonyme}</dd>
                   <dt>Validité</dt>
-                  <dd>{resultat.expireDans} s</dd>
+                  <dd>{session.expireDans} s</dd>
                 </dl>
                 <div className="row-between">
                   <span className="muted">JWT</span>
-                  <CopyButton value={resultat.jeton} />
+                  <CopyButton value={session.jeton} />
                 </div>
-                <pre className="jwt">{resultat.jeton}</pre>
+                <pre className="jwt">{session.jeton}</pre>
                 <details className="details">
                   <summary>Charge utile</summary>
                   <pre className="claims">
-                    {JSON.stringify(resultat.charge, null, 2)}
+                    {JSON.stringify(session.charge, null, 2)}
                   </pre>
                 </details>
               </div>

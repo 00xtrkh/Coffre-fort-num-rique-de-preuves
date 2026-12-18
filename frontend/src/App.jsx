@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
 import Enrolement from "./Enrolement.jsx";
@@ -7,29 +7,60 @@ import OperationsPreuves from "./OperationsPreuves.jsx";
 import AuditVerification from "./AuditVerification.jsx";
 import PortailAgent from "./PortailAgent.jsx";
 import Preuves from "./Preuves.jsx";
-import { Icon } from "./Ui.jsx";
-
-const PAGES = [
-  { id: "biometrie", titre: "Biométrie", icone: "fingerprint" },
-  { id: "portail", titre: "Portail agent", icone: "key" },
-  { id: "enrolement", titre: "Enrôlement", icone: "user" },
-  { id: "degrade", titre: "Mode dégradé", icone: "lock" },
-  { id: "preuves", titre: "Preuves", icone: "shield" },
-  { id: "f5", titre: "Transfert & export", icone: "download" },
-];
+import {
+  chargerSession,
+  effacerSession,
+  enregistrerSession,
+  libellePortee,
+  pagesPourSession,
+} from "./sessionPolicy.js";
+import { Button, Icon } from "./Ui.jsx";
 
 export default function App() {
   const [onglet, setOnglet] = useState("biometrie");
-  const [session, setSession] = useState(null);
+  const [session, setSession] = useState(() => chargerSession());
   const [sante, setSante] = useState("checking");
-  const auditeur = Boolean(
-    session?.jeton &&
-      session?.charge?.portee === "COMPLETE" &&
-      ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role),
-  );
-  const pages = auditeur
-    ? [...PAGES, { id: "audit", titre: "Vérification audit", icone: "activity" }]
-    : PAGES;
+  const pages = pagesPourSession(session);
+  const ongletActif = pages.some((page) => page.id === onglet)
+    ? onglet
+    : "biometrie";
+
+  const deconnecter = useCallback(() => {
+    effacerSession();
+    setSession(null);
+    setOnglet("biometrie");
+  }, []);
+
+  const appliquerSession = useCallback((nouvelleSession) => {
+    const enregistree = enregistrerSession(nouvelleSession);
+    if (!enregistree) {
+      effacerSession();
+      setSession(null);
+      setOnglet("biometrie");
+      return;
+    }
+    setSession(enregistree);
+    const ids = new Set(pagesPourSession(enregistree).map((page) => page.id));
+    setOnglet((courant) => (ids.has(courant) ? courant : "biometrie"));
+  }, []);
+
+  useEffect(() => {
+    if (!session?.expireA) return undefined;
+    let minuteur;
+    function programmerExpiration() {
+      const restant = session.expireA - Date.now();
+      if (restant <= 0) {
+        deconnecter();
+        return;
+      }
+      minuteur = setTimeout(
+        programmerExpiration,
+        Math.min(restant, 2_147_483_647),
+      );
+    }
+    programmerExpiration();
+    return () => clearTimeout(minuteur);
+  }, [session, deconnecter]);
 
   useEffect(() => {
     let actif = true;
@@ -61,7 +92,7 @@ export default function App() {
             <button
               key={page.id}
               type="button"
-              className={`nav-item ${onglet === page.id ? "actif" : ""}`}
+              className={`nav-item ${ongletActif === page.id ? "actif" : ""}`}
               onClick={() => setOnglet(page.id)}
             >
               <span className="nav-icon">
@@ -88,35 +119,41 @@ export default function App() {
               {sante === "ok" ? "API OK" : sante === "ko" ? "Hors ligne" : "…"}
             </span>
             {session && (
-              <span className="user-chip" title={session.charge?.sub}>
-                <span className="user-avatar">
-                  <Icon name="user" size={15} />
+              <>
+                <span className="user-chip" title={session.charge?.sub}>
+                  <span className="user-avatar">
+                    <Icon name="user" size={15} />
+                  </span>
+                  <span className="user-meta">
+                    <strong>{session.pseudonyme || "Agent"}</strong>
+                    <span>
+                      {session.role || "Session"} · {libellePortee(session)}
+                    </span>
+                  </span>
                 </span>
-                <span className="user-meta">
-                  <strong>{session.pseudonyme || "Agent"}</strong>
-                  <span>{session.role || "Session"}</span>
-                </span>
-              </span>
+                <Button variant="secondary" size="sm" onClick={deconnecter}>
+                  Se déconnecter
+                </Button>
+              </>
             )}
           </div>
         </header>
 
         <div className="content">
-          {onglet === "biometrie" ? (
-            <AuthentificationBiometrie onSession={setSession} />
-          ) : onglet === "portail" ? (
-            <PortailAgent />
-          ) : onglet === "enrolement" ? (
-            <Enrolement session={session} />
-          ) : onglet === "degrade" ? (
-            <ModeDegrade session={session} onSession={setSession} />
-          ) : onglet === "preuves" ? (
-            <Preuves session={session} />
-          ) : onglet === "audit" && auditeur ? (
-            <AuditVerification session={session} />
-          ) : (
-            <OperationsPreuves session={session} />
+          {ongletActif === "biometrie" && (
+            <AuthentificationBiometrie
+              session={session}
+              onSession={appliquerSession}
+            />
           )}
+          {ongletActif === "portail" && <PortailAgent />}
+          {ongletActif === "enrolement" && <Enrolement session={session} />}
+          {ongletActif === "degrade" && (
+            <ModeDegrade session={session} onSession={appliquerSession} />
+          )}
+          {ongletActif === "preuves" && <Preuves session={session} />}
+          {ongletActif === "f5" && <OperationsPreuves session={session} />}
+          {ongletActif === "audit" && <AuditVerification session={session} />}
         </div>
       </div>
     </div>

@@ -142,3 +142,18 @@ def test_regle_et_bloque_le_vrai_visage_avec_mauvaise_empreinte():
     # Sans minima, les deux passent grâce au visage ; avec minima, seul le 2e passe.
     assert m.taux_acceptation_et(visage, empreinte, 0.55, 0.40, 0.0, 0.0) == pytest.approx(1.0)
     assert m.taux_acceptation_et(visage, empreinte, 0.55, 0.40, 0.70, 0.20) == pytest.approx(0.5)
+
+
+def test_rapport_f9_et_generateur_signalent_le_controle_du_vivant_p3():
+    """Les artefacts F9 ne doivent plus affirmer l'absence de contrôle du vivant."""
+    rapport = RESULTATS.parent / "rapport.md"
+    generateur = Path(__file__).resolve().parents[1] / "evaluation" / "evaluer.py"
+    if not rapport.exists():
+        pytest.skip("Rapport F9 absent")
+    for texte in (
+        rapport.read_text(encoding="utf-8"),
+        generateur.read_text(encoding="utf-8"),
+    ):
+        assert "Aucune détection du vivant" not in texte
+        assert "MiniFASNet" in texte
+        assert "docs/detection_vivant.md" in texte

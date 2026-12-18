@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { operationsPreuvesApi as api } from "./operationsPreuvesApi.js";
-import { peutDemanderF5 } from "./operationsPreuvesPolicy.js";
+import {
+  peutAccederF5,
+  peutDeciderF5,
+  peutDemanderF5,
+  peutLireGlobalementF5,
+} from "./operationsPreuvesPolicy.js";
 import { Alert, Badge, Button, Card, Field, Icon, Stepper } from "./Ui.jsx";
 
 const ONGLETS = [
@@ -31,8 +36,9 @@ function BadgeStatut({ statut }) {
 
 function DemandeCard({ demande, session, executer, traiter, occupe }) {
   const [motifRefus, setMotifRefus] = useState("");
-  const estDemandeur = demande.demandeur_id === session?.charge?.sub;
-  const peutDecider = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
+  const operateur = peutDemanderF5(session?.role);
+  const estDemandeur = operateur && demande.demandeur_id === session?.charge?.sub;
+  const peutDecider = peutDeciderF5(session?.role);
   const type = demande.type_demande === "TRANSFERT" ? "Transfert" : "Export";
 
   return (
@@ -110,14 +116,14 @@ export default function OperationsPreuves({ session }) {
   const [chargement, setChargement] = useState(false);
   const [initialisation, setInitialisation] = useState(false);
 
-  const complete = Boolean(session?.jeton && session?.charge?.portee === "COMPLETE");
-  const roleOperation = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
+  const accesF5 = peutAccederF5(session);
+  const roleOperation = peutDemanderF5(session?.role);
   const roleDemande = peutDemanderF5(session?.role);
-  const roleDecision = ["DEPOSANT", "ENQUETEUR"].includes(session?.role);
-  const roleLectureFile = ["AUDITEUR", "ADMINISTRATEUR"].includes(session?.role);
+  const roleDecision = peutDeciderF5(session?.role);
+  const roleLectureFile = peutLireGlobalementF5(session?.role);
 
   const charger = useCallback(async () => {
-    if (!complete) return;
+    if (!accesF5) return;
     const resultat = await Promise.all([
       api.tableauDeBord(session),
       api.historique(session),
@@ -132,11 +138,11 @@ export default function OperationsPreuves({ session }) {
     setEnAttente(resultat[4]);
     setPreuveId((courant) => courant || resultat[2][0]?.id || "");
     setDestinataireId((courant) => courant || resultat[3][0]?.id || "");
-  }, [complete, roleOperation, roleDecision, roleLectureFile, session]);
+  }, [accesF5, roleOperation, roleDecision, roleLectureFile, session]);
 
   useEffect(() => {
     let actif = true;
-    if (complete) {
+    if (accesF5) {
       setInitialisation(true);
       setErreur("");
       charger()
@@ -146,7 +152,7 @@ export default function OperationsPreuves({ session }) {
       setInitialisation(false);
     }
     return () => { actif = false; };
-  }, [charger, complete]);
+  }, [charger, accesF5]);
 
   async function action(operation, message) {
     setErreur("");
@@ -223,9 +229,11 @@ export default function OperationsPreuves({ session }) {
         <Badge tone="info">F5</Badge>
       </div>
 
-      {!complete ? (
+      {!accesF5 ? (
         <Alert tone="warning" title="Session complète requise">
-          Connectez-vous depuis l’onglet Biométrie avec une session de portée COMPLETE. Le mode dégradé F8 ne permet pas les opérations F5.
+          Connectez-vous depuis l’onglet Biométrie avec une session de portée COMPLETE
+          d’un rôle autorisé (DEPOSANT, ENQUETEUR, AUDITEUR ou ADMINISTRATEUR). Le mode
+          dégradé F8 ne permet pas les opérations F5.
         </Alert>
       ) : (
         <div className="stack">

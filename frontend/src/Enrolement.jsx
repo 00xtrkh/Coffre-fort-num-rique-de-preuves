@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentsApi } from "./agentsApi.js";
+import { peutAdministrerAgents } from "./sessionPolicy.js";
 import { Alert, Badge, Button, Card, CopyButton, Field, Icon } from "./Ui.jsx";
 
 // F1 : enrôlement d'un agent ; F7 : suspension, réactivation, révocation (Nissrin).
@@ -34,7 +35,7 @@ export default function Enrolement({ session }) {
   const canvasRef = useRef(null);
   const fluxRef = useRef(null);
 
-  const estAdmin = session?.role === "ADMINISTRATEUR";
+  const estAdmin = peutAdministrerAgents(session);
 
   const chargerAgents = useCallback(async () => {
     if (!estAdmin) return;
@@ -202,8 +203,8 @@ export default function Enrolement({ session }) {
         </div>
         <div className="stack narrow">
           <Alert tone="warning" title="Accès réservé">
-            Authentifiez-vous (onglet Biométrie) avec un compte ADMINISTRATEUR pour
-            enrôler un agent.
+            Authentifiez-vous (onglet Biométrie) avec un compte ADMINISTRATEUR
+            de portée complète pour enrôler un agent.
           </Alert>
         </div>
       </>

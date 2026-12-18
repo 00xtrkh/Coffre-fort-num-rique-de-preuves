@@ -42,7 +42,7 @@ test("les écrans reflètent la session restaurée et les restrictions de rôle/
   assert.match(app, /Mode dégradé/);
   assert.doesNotMatch(app, /Enrôlement/);
   assert.doesNotMatch(app, /Preuves/);
-  assert.doesNotMatch(app, /Transfert &amp; export/);
+  assert.doesNotMatch(app, /Transfert et export/);
   assert.doesNotMatch(app, /Vérification audit/);
 
   const auth = renderToStaticMarkup(

@@ -9,8 +9,10 @@ import {
   Card,
   CopyButton,
   Field,
+  Help,
   Icon,
   IconLink,
+  PageHeader,
 } from "./Ui.jsx";
 
 export default function AuthentificationBiometrie({ session, onSession }) {
@@ -161,15 +163,16 @@ export default function AuthentificationBiometrie({ session, onSession }) {
   }
 
   return (
-    <>
-      <div className="page-head">
-        <h1 className="page-title">Authentification</h1>
-        <Badge tone="info">F2</Badge>
-      </div>
+    <div className="stack">
+      <PageHeader
+        title="Authentification"
+        subtitle="Connectez-vous avec votre identifiant agent, votre graine et vos captures."
+      />
 
-      <div className="stack narrow">
-        <Card title="Agent" icon="user">
-            <Field label="Identifiant (UUID)" htmlFor="agentId">
+      <div className="grid-auth">
+        <div className="stack">
+          <Card title="Identité" icon="user">
+            <Field label="Identifiant agent" htmlFor="agentId">
               <input
                 id="agentId"
                 value={agentId}
@@ -231,14 +234,13 @@ export default function AuthentificationBiometrie({ session, onSession }) {
                 <input
                   type="file"
                   accept="image/*"
+                  aria-label="Importer une capture du visage"
                   onChange={(event) => {
                     const fichier = event.target.files?.[0];
                     if (fichier) majVisage(fichier);
                   }}
                 />
-                <p className="field-hint">
-                  Visage net et lumineux, assez proche de la caméra.
-                </p>
+                <p className="field-hint">Visage de face, bien éclairé.</p>
               </div>
 
               <div className={`capture-tile ${empreinte ? "fourni" : ""}`}>
@@ -251,13 +253,12 @@ export default function AuthentificationBiometrie({ session, onSession }) {
                 <input
                   type="file"
                   accept="image/*"
+                  aria-label="Importer une image d’empreinte"
                   onChange={(event) =>
                     setEmpreinte(event.target.files?.[0] || null)
                   }
                 />
-                <p className="field-hint">
-                  Image nette et contrastée (même doigt qu'à l'enrôlement).
-                </p>
+                <p className="field-hint">Image nette et contrastée.</p>
               </div>
             </div>
 
@@ -267,17 +268,21 @@ export default function AuthentificationBiometrie({ session, onSession }) {
               Vérifier
             </Button>
 
-            <div className="row">
-              <span className="muted">Démo :</span>
-              <IconLink href="/demo/visage.png" download>
-                visage
-              </IconLink>
-              <IconLink href="/demo/empreinte.png" download>
-                empreinte
-              </IconLink>
-            </div>
+            <details className="details">
+              <summary>Captures de démonstration</summary>
+              <div className="row demo-links">
+                <IconLink href="/demo/visage.png" download>
+                  visage.png
+                </IconLink>
+                <IconLink href="/demo/empreinte.png" download>
+                  empreinte.png
+                </IconLink>
+              </div>
+            </details>
           </Card>
+        </div>
 
+        <div className="stack">
           <Card
             title="Session"
             icon="lock"
@@ -299,13 +304,13 @@ export default function AuthentificationBiometrie({ session, onSession }) {
                   <dt>Validité</dt>
                   <dd>{session.expireDans} s</dd>
                 </dl>
-                <div className="row-between">
-                  <span className="muted">JWT</span>
-                  <CopyButton value={session.jeton} />
-                </div>
-                <pre className="jwt">{session.jeton}</pre>
                 <details className="details">
-                  <summary>Charge utile</summary>
+                  <summary>Jeton et charge utile</summary>
+                  <div className="row-between details-row">
+                    <span className="muted">JWT</span>
+                    <CopyButton value={session.jeton} />
+                  </div>
+                  <pre className="jwt">{session.jeton}</pre>
                   <pre className="claims">
                     {JSON.stringify(session.charge, null, 2)}
                   </pre>
@@ -315,7 +320,18 @@ export default function AuthentificationBiometrie({ session, onSession }) {
               <p className="muted">Aucune session active.</p>
             )}
           </Card>
+
+          <Help title="À propos de la connexion">
+            <p>
+              Le défi est signé localement avec votre graine Ed25519, puis
+              vérifié avec vos captures.
+            </p>
+            <p>
+              La graine et les images ne sont pas enregistrées par le navigateur.
+            </p>
+          </Help>
+        </div>
       </div>
-    </>
+    </div>
   );
 }

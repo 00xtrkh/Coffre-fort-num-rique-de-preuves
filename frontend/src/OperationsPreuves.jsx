@@ -7,7 +7,7 @@ import {
   peutDemanderF5,
   peutLireGlobalementF5,
 } from "./operationsPreuvesPolicy.js";
-import { Alert, Badge, Button, Card, Field, Icon, Stepper } from "./Ui.jsx";
+import { Alert, Badge, Button, Card, Field, Icon, PageHeader, Stepper } from "./Ui.jsx";
 
 const ONGLETS = [
   ["accueil", "Tableau de bord"],
@@ -46,7 +46,9 @@ function DemandeCard({ demande, session, executer, traiter, occupe }) {
       <div className="f5-request-head">
         <div>
           <strong>{type} · {demande.nom_fichier || demande.preuve_id}</strong>
-          <p className="muted">Demandeur : {demande.demandeur || "Agent inconnu"} · créée <DateCourte valeur={demande.date_demande} /></p>
+          <p className="muted">
+            Demandeur : {demande.demandeur || "Agent inconnu"} · créée <DateCourte valeur={demande.date_demande} />
+          </p>
         </div>
         <BadgeStatut statut={demande.statut} />
       </div>
@@ -89,7 +91,7 @@ function DemandeCard({ demande, session, executer, traiter, occupe }) {
         </div>
       )}
       {estDemandeur && demande.statut === "EN_ATTENTE" && (
-        <p className="muted">Après approbation par un autre agent, l’exécution sera disponible ici.</p>
+        <p className="muted">Exécutable après approbation par un autre agent.</p>
       )}
       <div className="f5-card-foot">
         <span className="muted">ID · {demande.id}</span>
@@ -186,7 +188,7 @@ export default function OperationsPreuves({ session }) {
       setMotif("");
       setConfirmation(false);
       setOnglet("historique");
-    }, "Demande enregistrée et journalisée. Elle attend la décision d’un autre agent.");
+    }, "Demande enregistrée. Elle attend la décision d’un autre agent.");
   }
 
   async function traiter(id, decision, motifRefus) {
@@ -220,24 +222,19 @@ export default function OperationsPreuves({ session }) {
   }
 
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Transfert et export</h1>
-          <p className="page-sub">F5 · chaque demande est approuvée par un autre agent avant exécution.</p>
-        </div>
-        <Badge tone="info">F5</Badge>
-      </div>
+    <div className="stack">
+      <PageHeader
+        title="Transfert et export"
+        subtitle="Chaque opération est approuvée par un autre agent avant exécution."
+      />
 
       {!accesF5 ? (
         <Alert tone="warning" title="Session complète requise">
-          Connectez-vous depuis l’onglet Biométrie avec une session de portée COMPLETE
-          d’un rôle autorisé (DEPOSANT, ENQUETEUR, AUDITEUR ou ADMINISTRATEUR). Le mode
-          dégradé F8 ne permet pas les opérations F5.
+          Connectez-vous depuis Biométrie avec une session complète.
         </Alert>
       ) : (
         <div className="stack">
-          <nav className="f5-tabs" aria-label="Sections F5">
+          <nav className="f5-tabs" aria-label="Sections">
             {ONGLETS.map(([id, libelle]) => (
               <button key={id} type="button" className={onglet === id ? "actif" : ""} onClick={() => setOnglet(id)}>
                 {libelle}{id === "validation" && enAttente.length > 0 ? ` (${enAttente.length})` : ""}
@@ -247,7 +244,7 @@ export default function OperationsPreuves({ session }) {
 
           {erreur && <Alert tone="danger" title="Opération impossible">{erreur}</Alert>}
           {succes && <Alert tone="success">{succes}</Alert>}
-          {initialisation && <Alert tone="info">Chargement des preuves et demandes…</Alert>}
+          {initialisation && <p className="muted">Chargement des demandes…</p>}
 
           {!initialisation && onglet === "accueil" && (
             <>
@@ -264,20 +261,35 @@ export default function OperationsPreuves({ session }) {
                   </Card>
                 ))}
               </div>
-              <Card title="Parcours sécurisé" icon="shield" subtitle="L’approbation et l’exécution sont deux étapes distinctes.">
+              <Card title="Parcours sécurisé" icon="shield">
                 <Stepper steps={["Demande", "Approbation tierce", "Exécution contrôlée", "Trace d’audit"]} current={tableau?.en_attente ? 1 : 0} />
-                <p className="muted">Les exports incluent la preuve déchiffrée après vérification SHA-256 et un rapport JSON. Le serveur ne conserve pas de copie en clair.</p>
+                <p className="muted">
+                  L’approbation et l’exécution sont séparées. L’export est vérifié
+                  puis téléchargé sans copie serveur.
+                </p>
                 <div className="row">
-                  <Button icon="activity" onClick={() => setOnglet("demande")} disabled={!roleDemande}>Créer une demande</Button>
-                  {(roleDecision || roleLectureFile) && <Button variant="secondary" onClick={() => setOnglet("validation")}>Voir les validations</Button>}
+                  <Button icon="activity" onClick={() => setOnglet("demande")} disabled={!roleDemande}>
+                    Créer une demande
+                  </Button>
+                  {(roleDecision || roleLectureFile) && (
+                    <Button variant="secondary" onClick={() => setOnglet("validation")}>
+                      Voir les validations
+                    </Button>
+                  )}
                 </div>
               </Card>
             </>
           )}
 
           {!initialisation && onglet === "demande" && (
-            <Card title="Nouvelle demande" icon="lock" subtitle="Votre identité est tirée du jeton de session.">
-              {!roleDemande ? <Alert tone="warning">Seuls les déposants et enquêteurs détenteurs d’une preuve peuvent créer une demande de transfert ou d’export. Le rôle {session?.role || "courant"} n’est pas autorisé à en créer.</Alert> : preuves.length === 0 ? <Alert tone="info">Aucune preuve intégrée détenue par votre compte.</Alert> : (
+            <Card title="Nouvelle demande" icon="lock">
+              {!roleDemande ? (
+                <Alert tone="warning">
+                  Votre rôle ne permet pas de créer une demande.
+                </Alert>
+              ) : preuves.length === 0 ? (
+                <Alert tone="info">Aucune preuve intégrée ne vous appartient.</Alert>
+              ) : (
                 <form className="f5-form" onSubmit={creer}>
                   <Field label="Opération" htmlFor="f5-type">
                     <select id="f5-type" value={type} onChange={(event) => { setType(event.target.value); setConfirmation(false); }}>
@@ -287,22 +299,30 @@ export default function OperationsPreuves({ session }) {
                   </Field>
                   <Field label="Preuve" htmlFor="f5-preuve">
                     <select id="f5-preuve" value={preuveId} onChange={(event) => setPreuveId(event.target.value)} required>
-                      {preuves.map((preuve) => <option key={preuve.id} value={preuve.id}>{preuve.nom_fichier} · {preuve.id.slice(0, 8)}</option>)}
+                      {preuves.map((preuve) => (
+                        <option key={preuve.id} value={preuve.id}>
+                          {preuve.nom_fichier} · {preuve.id.slice(0, 8)}
+                        </option>
+                      ))}
                     </select>
                   </Field>
                   {type === "TRANSFERT" && (
-                    <Field label="Destinataire" htmlFor="f5-destinataire" hint="Seuls les agents actifs autorisés sont proposés.">
+                    <Field label="Destinataire" htmlFor="f5-destinataire" hint="Agents actifs autorisés.">
                       <select id="f5-destinataire" value={destinataireId} onChange={(event) => setDestinataireId(event.target.value)} required>
-                        {destinataires.map((agent) => <option key={agent.id} value={agent.id}>{agent.pseudonyme} · {agent.role}</option>)}
+                        {destinataires.map((agent) => (
+                          <option key={agent.id} value={agent.id}>
+                            {agent.pseudonyme} · {agent.role}
+                          </option>
+                        ))}
                       </select>
                     </Field>
                   )}
-                  <Field label="Motif" htmlFor="f5-motif" hint="Le motif est conservé avec la demande et sa trace d’audit.">
+                  <Field label="Motif" htmlFor="f5-motif" hint="Conservé avec la demande.">
                     <textarea id="f5-motif" rows={3} maxLength={500} value={motif} onChange={(event) => setMotif(event.target.value)} required />
                   </Field>
                   <div className="f5-confirm">
                     <Icon name="alert" />
-                    <span>La demande ne réalise pas l’opération. Un déposant ou un enquêteur différent devra la décider.</span>
+                    <span>L’opération ne sera exécutée qu’après approbation par un autre agent.</span>
                   </div>
                   <label className="f5-ack" htmlFor="f5-confirmation">
                     <input id="f5-confirmation" type="checkbox" checked={confirmation} onChange={(event) => setConfirmation(event.target.checked)} />
@@ -317,26 +337,54 @@ export default function OperationsPreuves({ session }) {
           )}
 
           {!initialisation && onglet === "validation" && (
-            <Card title="Demandes en attente" icon="user" subtitle="Les déposants et enquêteurs actifs peuvent décider des demandes d’un autre agent.">
-              {!roleDecision && !roleLectureFile ? <Alert tone="warning">Votre rôle ne permet pas de consulter la file de demandes.</Alert> : enAttente.length === 0 ? <p className="muted">Aucune demande en attente.</p> : (
+            <Card title="Demandes en attente" icon="user" subtitle="Seuls les déposants et enquêteurs peuvent décider.">
+              {!roleDecision && !roleLectureFile ? (
+                <Alert tone="warning">Votre rôle ne permet pas de consulter les validations.</Alert>
+              ) : enAttente.length === 0 ? (
+                <p className="muted">Aucune demande en attente.</p>
+              ) : (
                 <div className="f5-request-list">
-                  {enAttente.map((demande) => <DemandeCard key={demande.id} demande={demande} session={session} traiter={traiter} executer={executer} occupe={chargement} />)}
+                  {enAttente.map((demande) => (
+                    <DemandeCard
+                      key={demande.id}
+                      demande={demande}
+                      session={session}
+                      traiter={traiter}
+                      executer={executer}
+                      occupe={chargement}
+                    />
+                  ))}
                 </div>
               )}
             </Card>
           )}
 
           {!initialisation && onglet === "historique" && (
-            <Card title="Historique des demandes" icon="activity" subtitle="Les déposants et enquêteurs voient les demandes auxquelles ils participent; les auditeurs et administrateurs ont une vue globale en lecture seule.">
-              {demandes.length === 0 ? <p className="muted">Aucune demande à afficher.</p> : (
+            <Card
+              title="Historique des demandes"
+              icon="activity"
+              subtitle="Vos demandes pour les déposants et enquêteurs ; vue globale en lecture seule pour les auditeurs et administrateurs."
+            >
+              {demandes.length === 0 ? (
+                <p className="muted">Aucune demande à afficher.</p>
+              ) : (
                 <div className="f5-request-list">
-                  {demandes.map((demande) => <DemandeCard key={demande.id} demande={demande} session={session} traiter={traiter} executer={executer} occupe={chargement} />)}
+                  {demandes.map((demande) => (
+                    <DemandeCard
+                      key={demande.id}
+                      demande={demande}
+                      session={session}
+                      traiter={traiter}
+                      executer={executer}
+                      occupe={chargement}
+                    />
+                  ))}
                 </div>
               )}
             </Card>
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

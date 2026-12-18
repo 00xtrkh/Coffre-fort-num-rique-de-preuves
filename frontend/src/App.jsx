@@ -84,6 +84,7 @@ export default function App() {
           </span>
           <div>
             <div className="brand-title">Coffre-fort</div>
+            <div className="brand-sub">Espace sécurisé</div>
           </div>
         </div>
 
@@ -93,6 +94,7 @@ export default function App() {
               key={page.id}
               type="button"
               className={`nav-item ${ongletActif === page.id ? "actif" : ""}`}
+              aria-current={ongletActif === page.id ? "page" : undefined}
               onClick={() => setOnglet(page.id)}
             >
               <span className="nav-icon">
@@ -102,12 +104,6 @@ export default function App() {
             </button>
           ))}
         </nav>
-
-        <div className="sidebar-footer">
-          <span className="env-badge">
-            <Icon name="lock" size={12} /> Démo
-          </span>
-        </div>
       </aside>
 
       <div className="app-main">
@@ -116,7 +112,7 @@ export default function App() {
           <div className="topbar-right">
             <span className={`health ${sante}`}>
               <span className="dot" />
-              {sante === "ok" ? "API OK" : sante === "ko" ? "Hors ligne" : "…"}
+              {sante === "ok" ? "Service disponible" : sante === "ko" ? "Service indisponible" : "Vérification…"}
             </span>
             {session && (
               <>
@@ -131,7 +127,7 @@ export default function App() {
                     </span>
                   </span>
                 </span>
-                <Button variant="secondary" size="sm" onClick={deconnecter}>
+                <Button variant="secondary" size="sm" icon="logout" onClick={deconnecter}>
                   Se déconnecter
                 </Button>
               </>
@@ -139,7 +135,7 @@ export default function App() {
           </div>
         </header>
 
-        <div className="content">
+        <main className="content">
           {ongletActif === "biometrie" && (
             <AuthentificationBiometrie
               session={session}
@@ -154,7 +150,7 @@ export default function App() {
           {ongletActif === "preuves" && <Preuves session={session} />}
           {ongletActif === "f5" && <OperationsPreuves session={session} />}
           {ongletActif === "audit" && <AuditVerification session={session} />}
-        </div>
+        </main>
       </div>
     </div>
   );

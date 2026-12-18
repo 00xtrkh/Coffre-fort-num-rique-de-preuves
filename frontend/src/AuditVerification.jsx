@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AuditHistorique from "./AuditHistorique.jsx";
 import { listerEntreesAudit, verifierJournal } from "./auditApi.js";
 import { dateAuditLocale } from "./auditPresentation.js";
-import { Alert, Badge, Button, Card, Icon } from "./Ui.jsx";
+import { Alert, Badge, Button, Card, Icon, PageHeader } from "./Ui.jsx";
 
 const LIMITE_HISTORIQUE = 25;
 
@@ -65,26 +65,22 @@ export default function AuditVerification({ session }) {
   const valide = resultat?.valide;
 
   return (
-    <div className="page-stack f6-page">
-      <div className="page-heading">
-        <div>
-          <p className="eyebrow">Traçabilité et intégrité</p>
-          <h1>Journal d’audit</h1>
-          <p className="muted">
-            Consultez les événements persistés et vérifiez séparément la chaîne SHA-256,
-            les signatures Ed25519 et les points d’ancrage.
-          </p>
-        </div>
-        <Button icon="shield" onClick={charger} disabled={chargementVerification}>
-          {chargementVerification ? "Vérification…" : "Vérifier maintenant"}
-        </Button>
-      </div>
+    <div className="stack f6-page">
+      <PageHeader
+        title="Journal d’audit"
+        subtitle="Vérifiez l’intégrité de la chaîne et consultez les événements."
+        actions={
+          <Button icon="shield" onClick={charger} disabled={chargementVerification}>
+            {chargementVerification ? "Vérification…" : "Vérifier maintenant"}
+          </Button>
+        }
+      />
 
       {erreurVerification && (
         <Alert tone="danger" title="Vérification indisponible">{erreurVerification}</Alert>
       )}
       {chargementVerification && !resultat && !erreurVerification && (
-        <p className="f6-loading" role="status">Vérification cryptographique en cours…</p>
+        <p className="f6-loading" role="status">Vérification en cours…</p>
       )}
       {resultat && (
         <>
@@ -93,7 +89,7 @@ export default function AuditVerification({ session }) {
             title={valide ? "Journal vérifié" : "Anomalie détectée"}
           >
             {valide
-              ? "La chaîne et les signatures sont valides. L’état de fraîcheur de l’ancrage est indiqué ci-dessous."
+              ? "Chaîne et signatures valides. L’état de l’ancrage figure ci-dessous."
               : resultat.erreur || "Le contrôle n’a pas pu confirmer l’intégrité du journal."}
           </Alert>
 
@@ -114,14 +110,14 @@ export default function AuditVerification({ session }) {
             </Card>
           </div>
 
-          <Card title="Tête du journal" subtitle="Hash calculé à partir de la dernière entrée vérifiée." icon="shield">
+          <Card title="Tête du journal" subtitle="Hash de la dernière entrée vérifiée." icon="shield">
             <div className="f6-detail-row">
               <span>Dernier hash vérifié</span>
               <Hash valeur={resultat.dernier_hash_valide} />
             </div>
           </Card>
 
-          <Card title="Dernier point d’ancrage" subtitle="Signature indépendante du journal, conservée sur le volume dédié." icon="activity">
+          <Card title="Dernier point d’ancrage" subtitle="Point de contrôle externe conservé sur un volume dédié." icon="activity">
             {ancrage?.present ? (
               <div className="f6-anchor-details">
                 <div className="f6-detail-row"><span>État</span><strong>{ancrage.etat}</strong></div>
@@ -145,7 +141,7 @@ export default function AuditVerification({ session }) {
             </Card>
           )}
           <p className="f6-footnote">
-            <Icon name="lock" size={14} /> La vérification est enregistrée après le contrôle et sera vérifiée lors du prochain passage.
+            <Icon name="lock" size={14} /> La vérification est enregistrée et contrôlée au passage suivant.
           </p>
         </>
       )}

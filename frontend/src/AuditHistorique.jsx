@@ -61,7 +61,7 @@ export default function AuditHistorique({
   return (
     <Card
       title="Historique des opérations"
-      subtitle="Entrées persistées, affichées dans l’ordre de la chaîne. Leur présence ne valide pas leur intégrité."
+      subtitle="Entrées persistées ; leur présence ne garantit pas leur intégrité."
       icon="activity"
       actions={(
         <Button

@@ -70,6 +70,20 @@ const ICONES = {
       <path d="M5 21h14" />
     </>
   ),
+  upload: (
+    <>
+      <path d="M12 21V9" />
+      <path d="m7 14 5-5 5 5" />
+      <path d="M5 3h14" />
+    </>
+  ),
+  logout: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5" />
+      <path d="M21 12H9" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 18, className = "" }) {
@@ -104,6 +118,18 @@ export function Alert({ tone = "danger", title, children }) {
         {children && <div>{children}</div>}
       </div>
     </div>
+  );
+}
+
+export function PageHeader({ title, subtitle, actions }) {
+  return (
+    <header className="page-head">
+      <div className="page-head-copy">
+        <h1 className="page-title">{title}</h1>
+        {subtitle && <p className="page-sub">{subtitle}</p>}
+      </div>
+      {actions && <div className="page-actions">{actions}</div>}
+    </header>
   );
 }
 
@@ -146,13 +172,27 @@ export function Button({
   );
 }
 
-export function Field({ label, hint, htmlFor, children }) {
+export function Field({ label, hint, htmlFor, action, children }) {
   return (
     <div className="field">
-      {label && <label htmlFor={htmlFor}>{label}</label>}
+      {(label || action) && (
+        <div className="field-head">
+          {label ? <label htmlFor={htmlFor}>{label}</label> : <span />}
+          {action}
+        </div>
+      )}
       {children}
       {hint && <p className="field-hint">{hint}</p>}
     </div>
+  );
+}
+
+export function Help({ title = "Aide et sécurité", children }) {
+  return (
+    <details className="details help">
+      <summary>{title}</summary>
+      <div className="help-body">{children}</div>
+    </details>
   );
 }
 

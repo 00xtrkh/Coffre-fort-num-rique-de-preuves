@@ -2,9 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentsApi } from "./agentsApi.js";
 import { peutAdministrerAgents } from "./sessionPolicy.js";
-import { Alert, Badge, Button, Card, CopyButton, Field, Icon } from "./Ui.jsx";
-
-// F1 : enrôlement d'un agent ; F7 : suspension, réactivation, révocation (Nissrin).
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CopyButton,
+  Field,
+  Icon,
+  PageHeader,
+} from "./Ui.jsx";
 
 const ROLES = ["DEPOSANT", "ENQUETEUR", "AUDITEUR", "ADMINISTRATEUR"];
 const MAX_CAPTURES = 3;
@@ -143,7 +150,7 @@ export default function Enrolement({ session }) {
         const nombre = reponse.preuves_a_reaffecter?.length || 0;
         texte +=
           nombre > 0
-            ? ` ${nombre} preuve(s) détenue(s) à réaffecter par un transfert (F5).`
+            ? ` ${nombre} preuve(s) détenue(s) à réaffecter par un transfert.`
             : " Aucune preuve détenue.";
       }
       setMessageStatut({ ton: action === "reactiver" ? "success" : "warning", texte });
@@ -196,196 +203,196 @@ export default function Enrolement({ session }) {
 
   if (!estAdmin) {
     return (
-      <>
-        <div className="page-head">
-          <h1 className="page-title">Enrôlement</h1>
-          <Badge tone="info">F1</Badge>
-        </div>
-        <div className="stack narrow">
-          <Alert tone="warning" title="Accès réservé">
-            Authentifiez-vous (onglet Biométrie) avec un compte ADMINISTRATEUR
-            de portée complète pour enrôler un agent.
-          </Alert>
-        </div>
-      </>
+      <div className="narrow stack">
+        <PageHeader title="Enrôlement" />
+        <Alert tone="warning" title="Accès réservé">
+          Connectez-vous avec un compte ADMINISTRATEUR de portée complète.
+        </Alert>
+      </div>
     );
   }
 
   return (
-    <>
-      <div className="page-head">
-        <h1 className="page-title">Enrôlement</h1>
-        <Badge tone="info">F1</Badge>
-      </div>
+    <div className="narrow stack">
+      <PageHeader
+        title="Enrôlement"
+        subtitle="Créez un agent ou gérez les accès existants."
+      />
 
-      <div className="stack narrow">
-        <Card title="Nouvel agent" icon="user">
-          <Field label="Pseudonyme" htmlFor="pseudonyme" hint="Jamais le nom réel (pseudonymisation).">
-            <input
-              id="pseudonyme"
-              value={pseudonyme}
-              onChange={(event) => setPseudonyme(event.target.value)}
-              placeholder="enqueteur-07"
-              autoComplete="off"
-            />
-          </Field>
-          <Field label="Rôle" htmlFor="role">
-            <select id="role" value={role} onChange={(event) => setRole(event.target.value)}>
-              {ROLES.map((nom) => (
-                <option key={nom} value={nom}>
-                  {nom}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Fin d'habilitation (facultatif)" htmlFor="dateFin">
-            <input
-              id="dateFin"
-              type="date"
-              value={dateFin}
-              onChange={(event) => setDateFin(event.target.value)}
-            />
-          </Field>
-        </Card>
+      <Card title="Nouvel agent" icon="user">
+        <Field
+          label="Pseudonyme"
+          htmlFor="pseudonyme"
+          hint="Pseudonyme uniquement, jamais le nom réel."
+        >
+          <input
+            id="pseudonyme"
+            value={pseudonyme}
+            onChange={(event) => setPseudonyme(event.target.value)}
+            placeholder="enqueteur-07"
+            autoComplete="off"
+          />
+        </Field>
+        <Field label="Rôle" htmlFor="role">
+          <select id="role" value={role} onChange={(event) => setRole(event.target.value)}>
+            {ROLES.map((nom) => (
+              <option key={nom} value={nom}>
+                {nom}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Fin d’habilitation (facultatif)" htmlFor="dateFin">
+          <input
+            id="dateFin"
+            type="date"
+            value={dateFin}
+            onChange={(event) => setDateFin(event.target.value)}
+          />
+        </Field>
+      </Card>
 
-        <Card title={`Captures (1 à ${MAX_CAPTURES} par modalité)`} icon="scan">
-          <div className="capture-grid">
-            <div className={`capture-tile ${visages.length ? "fourni" : ""}`}>
-              <label>Visage · {visages.length}/{MAX_CAPTURES}</label>
-              <div className="capture-preview">
-                <video ref={videoRef} autoPlay playsInline muted hidden={!cameraActive} />
-                {!cameraActive && (
-                  <div className="placeholder">
-                    <Icon name="scan" size={26} />
-                  </div>
-                )}
-              </div>
-              <canvas ref={canvasRef} hidden />
-              <div className="row">
-                <Button variant="secondary" size="sm" onClick={activerCamera}>
-                  Caméra
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={capturerVisage}
-                  disabled={!cameraActive || visages.length >= MAX_CAPTURES}
-                >
-                  Capturer
-                </Button>
-              </div>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(event) => ajouter(visages, setVisages, [...event.target.files])}
-              />
-            </div>
-
-            <div className={`capture-tile ${empreintes.length ? "fourni" : ""}`}>
-              <label>Empreinte · {empreintes.length}/{MAX_CAPTURES}</label>
-              <div className="capture-preview">
+      <Card title="Captures" icon="scan" subtitle="1 à 3 images par modalité.">
+        <div className="capture-grid">
+          <div className={`capture-tile ${visages.length ? "fourni" : ""}`}>
+            <label>Visage · {visages.length}/{MAX_CAPTURES}</label>
+            <div className="capture-preview">
+              <video ref={videoRef} autoPlay playsInline muted hidden={!cameraActive} />
+              {!cameraActive && (
                 <div className="placeholder">
-                  <Icon name="fingerprint" size={30} />
+                  <Icon name="scan" size={26} />
                 </div>
-              </div>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={(event) => ajouter(empreintes, setEmpreintes, [...event.target.files])}
-              />
+              )}
             </div>
+            <canvas ref={canvasRef} hidden />
+            <div className="row">
+              <Button variant="secondary" size="sm" onClick={activerCamera}>
+                Caméra
+              </Button>
+              <Button
+                size="sm"
+                onClick={capturerVisage}
+                disabled={!cameraActive || visages.length >= MAX_CAPTURES}
+              >
+                Capturer
+              </Button>
+            </div>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              aria-label="Importer des captures du visage"
+              onChange={(event) => ajouter(visages, setVisages, [...event.target.files])}
+            />
           </div>
-          {(visages.length > 0 || empreintes.length > 0) && (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon="refresh"
-              onClick={() => {
-                setVisages([]);
-                setEmpreintes([]);
-              }}
-            >
-              Effacer les captures
-            </Button>
-          )}
+
+          <div className={`capture-tile ${empreintes.length ? "fourni" : ""}`}>
+            <label>Empreinte · {empreintes.length}/{MAX_CAPTURES}</label>
+            <div className="capture-preview">
+              <div className="placeholder">
+                <Icon name="fingerprint" size={30} />
+              </div>
+            </div>
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              aria-label="Importer des images d’empreinte"
+              onChange={(event) => ajouter(empreintes, setEmpreintes, [...event.target.files])}
+            />
+          </div>
+        </div>
+        {(visages.length > 0 || empreintes.length > 0) && (
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="refresh"
+            onClick={() => {
+              setVisages([]);
+              setEmpreintes([]);
+            }}
+          >
+            Effacer les captures
+          </Button>
+        )}
+        <p className="field-hint">Seuls les gabarits chiffrés sont conservés.</p>
+      </Card>
+
+      <Card title="Clé publique de l’agent" icon="key">
+        <Field
+          label="Clé publique Ed25519"
+          htmlFor="clePublique"
+          hint="Copiée depuis l’onglet « Portail agent » de l’agent."
+        >
+          <textarea
+            id="clePublique"
+            rows={2}
+            value={clePublique}
+            onChange={(event) => setClePublique(event.target.value)}
+            placeholder="base64 URL-safe (32 octets)"
+            className="mono"
+          />
+        </Field>
+        <Field label="Importer un fichier texte" htmlFor="fichierClePublique">
+          <input
+            id="fichierClePublique"
+            type="file"
+            accept=".txt,text/plain"
+            onChange={(event) => importerClePublique(event.target.files?.[0])}
+          />
+        </Field>
+      </Card>
+
+      {erreur && <Alert tone="danger">{erreur}</Alert>}
+
+      <Button icon="shield" onClick={enroler} disabled={occupe}>
+        {occupe ? "Enrôlement…" : "Enrôler l’agent"}
+      </Button>
+
+      {resultat && (
+        <Card
+          title="Agent enrôlé"
+          icon="check"
+          actions={<Badge tone="success">{resultat.statut}</Badge>}
+        >
+          <dl className="kv">
+            <dt>Pseudonyme</dt>
+            <dd>{resultat.pseudonyme}</dd>
+            <dt>Rôle</dt>
+            <dd>{resultat.role}</dd>
+            <dt>Identifiant</dt>
+            <dd>
+              <code>{resultat.id}</code> <CopyButton value={resultat.id} />
+            </dd>
+          </dl>
           <p className="muted">
-            Les images sont envoyées une seule fois : le serveur n'en garde que les
-            gabarits chiffrés.
+            Communiquez cet identifiant à l’agent : il se connectera avec sa
+            graine privée dans l’onglet Biométrie.
           </p>
         </Card>
+      )}
 
-        <Card title="Clé publique de l'agent" icon="key">
-          <Field
-            label="Clé publique Ed25519"
-            htmlFor="clePublique"
-            hint="Générée par l'agent dans l'onglet « Portail agent » sur son propre poste. Seule cette clé publique est transmise à l'administrateur."
-          >
-            <textarea
-              id="clePublique"
-              rows={2}
-              value={clePublique}
-              onChange={(event) => setClePublique(event.target.value)}
-              placeholder="base64 URL-safe (32 octets)"
-              className="mono"
-            />
-          </Field>
-          <Field label="Ou importer un fichier texte" htmlFor="fichierClePublique">
-            <input
-              id="fichierClePublique"
-              type="file"
-              accept=".txt,text/plain"
-              onChange={(event) => importerClePublique(event.target.files?.[0])}
-            />
-          </Field>
-        </Card>
-
-        {erreur && <Alert tone="danger">{erreur}</Alert>}
-
-        <Button icon="shield" onClick={enroler} disabled={occupe}>
-          {occupe ? "Enrôlement…" : "Enrôler l'agent"}
-        </Button>
-
-        {resultat && (
-          <Card title="Agent enrôlé" icon="check" actions={<Badge tone="success">{resultat.statut}</Badge>}>
-            <dl className="kv">
-              <dt>Pseudonyme</dt>
-              <dd>{resultat.pseudonyme}</dd>
-              <dt>Rôle</dt>
-              <dd>{resultat.role}</dd>
-              <dt>Identifiant</dt>
-              <dd>
-                <code>{resultat.id}</code> <CopyButton value={resultat.id} />
-              </dd>
-            </dl>
-            <Alert tone="info" title="Identifiant à remettre à l'agent">
-              Communiquez cet identifiant à l'agent. Il s'authentifiera avec la
-              graine privée conservée sur son propre poste (onglet Biométrie) ;
-              l'administrateur ne la voit jamais et n'en conserve aucune copie.
-            </Alert>
-          </Card>
-        )}
-
-        <Card
-          title="Agents"
-          icon="user"
-          actions={
-            <Button variant="secondary" size="sm" icon="refresh" onClick={chargerAgents}>
-              Actualiser
-            </Button>
-          }
-        >
-          {messageStatut && <Alert tone={messageStatut.ton}>{messageStatut.texte}</Alert>}
-          {agents.length === 0 ? (
-            <p className="muted">Aucun agent.</p>
-          ) : (
+      <Card
+        title="Agents"
+        icon="user"
+        actions={
+          <Button variant="secondary" size="sm" icon="refresh" onClick={chargerAgents}>
+            Actualiser
+          </Button>
+        }
+      >
+        {messageStatut && <Alert tone={messageStatut.ton}>{messageStatut.texte}</Alert>}
+        {agents.length === 0 ? (
+          <p className="muted">Aucun agent enregistré.</p>
+        ) : (
+          <div className="table-scroll">
             <table className="table-agents">
               <thead>
                 <tr>
                   <th>Pseudonyme</th>
                   <th>Rôle</th>
                   <th>Statut</th>
-                  <th>Actions (F7)</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -401,9 +408,9 @@ export default function Enrolement({ session }) {
                 ))}
               </tbody>
             </table>
-          )}
-        </Card>
-      </div>
-    </>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }

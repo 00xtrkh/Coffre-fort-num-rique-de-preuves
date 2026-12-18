@@ -2,7 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { preuvesApi } from "./preuvesApi.js";
 import { peutConsulterPreuves, peutDeposerPreuves } from "./sessionPolicy.js";
-import { Alert, Badge, Button, Card, Field, Icon } from "./Ui.jsx";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Field,
+  Help,
+  PageHeader,
+} from "./Ui.jsx";
 
 function DateCourte({ valeur }) {
   if (!valeur) return "—";
@@ -101,30 +109,37 @@ export default function Preuves({ session }) {
   }
 
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Preuves</h1>
-        </div>
-        <div className="row">
-          <Badge tone="info">F3</Badge>
-          <Badge tone="info">F4</Badge>
-        </div>
-      </div>
+    <div className="stack">
+      <PageHeader
+        title="Preuves"
+        subtitle="Déposez des fichiers et consultez les preuves du coffre."
+      />
 
       {!session?.jeton ? (
-        <Alert tone="warning" title="Connexion requise">Connectez-vous pour déposer ou consulter les preuves.</Alert>
+        <Alert tone="warning" title="Connexion requise">
+          Connectez-vous pour accéder aux preuves.
+        </Alert>
       ) : !peutConsulter ? (
-        <Alert tone="warning" title="Accès réservé">Les rôles Déposant et Enquêteur peuvent consulter les preuves. Le dépôt requiert une session complète de Déposant.</Alert>
+        <Alert tone="warning" title="Accès réservé">
+          Réservé aux rôles Déposant et Enquêteur.
+        </Alert>
       ) : (
         <div className="stack">
-          {erreur && <Alert tone="danger" title={erreur.includes("ALERTE") ? "Preuve suspecte" : "Opération impossible"}>{erreur}</Alert>}
+          {erreur && (
+            <Alert tone="danger" title={erreur.includes("ALERTE") ? "Preuve suspecte" : "Opération impossible"}>
+              {erreur}
+            </Alert>
+          )}
           {succes && <Alert tone="success">{succes}</Alert>}
 
           {peutDeposer && (
-            <Card title="Déposer une preuve" icon="download" subtitle="Les fichiers acceptés sont chiffrés avant leur écriture sur le stockage.">
+            <Card
+              title="Déposer une preuve"
+              icon="upload"
+              subtitle="JPG, PNG ou PDF · 5 Mo maximum par fichier."
+            >
               <form ref={formulaireRef} className="f5-form" onSubmit={deposer}>
-                <Field label="Fichiers" htmlFor="preuve-fichier" hint="Formats autorisés : JPG, PNG et PDF (5 Mo maximum par fichier).">
+                <Field label="Fichiers" htmlFor="preuve-fichier">
                   <input
                     id="preuve-fichier"
                     type="file"
@@ -133,7 +148,7 @@ export default function Preuves({ session }) {
                     onChange={(event) => setFichiers(Array.from(event.target.files || []))}
                   />
                 </Field>
-                <Field label="Dossier" htmlFor="preuve-dossier" hint="Le navigateur transmet chaque fichier du dossier séparément.">
+                <Field label="Ou depuis un dossier" htmlFor="preuve-dossier">
                   <input
                     id="preuve-dossier"
                     type="file"
@@ -144,7 +159,11 @@ export default function Preuves({ session }) {
                     onChange={(event) => setFichiers(Array.from(event.target.files || []))}
                   />
                 </Field>
-                <p className="muted">{fichiers.length ? `${fichiers.length} fichier${fichiers.length > 1 ? "s" : ""} sélectionné${fichiers.length > 1 ? "s" : ""}` : "Aucun fichier sélectionné."}</p>
+                <p className="muted">
+                  {fichiers.length
+                    ? `${fichiers.length} fichier${fichiers.length > 1 ? "s" : ""} sélectionné${fichiers.length > 1 ? "s" : ""}`
+                    : "Aucun fichier sélectionné."}
+                </p>
                 <Button type="submit" icon="lock" disabled={chargement || !fichiers.length}>
                   {chargement ? "Traitement…" : "Chiffrer et déposer"}
                 </Button>
@@ -166,8 +185,12 @@ export default function Preuves({ session }) {
           <Card
             title="Preuves disponibles"
             icon="shield"
-            subtitle="Le serveur vérifie le SHA-256 avant de transmettre le fichier déchiffré."
-            actions={<Button variant="secondary" size="sm" icon="refresh" onClick={actualiser} disabled={chargement}>Actualiser</Button>}
+            subtitle="Le SHA-256 est vérifié avant chaque téléchargement."
+            actions={
+              <Button variant="secondary" size="sm" icon="refresh" onClick={actualiser} disabled={chargement}>
+                Actualiser
+              </Button>
+            }
           >
             {initialisation ? (
               <p className="muted">Chargement des preuves…</p>
@@ -182,9 +205,13 @@ export default function Preuves({ session }) {
                       <div className="preuve-meta">
                         <div className="row">
                           <strong>{preuve.nom_fichier}</strong>
-                          <Badge tone={suspecte ? "danger" : "success"}>{suspecte ? "SUSPECTE" : "INTÈGRE"}</Badge>
+                          <Badge tone={suspecte ? "danger" : "success"}>
+                            {suspecte ? "SUSPECTE" : "INTÈGRE"}
+                          </Badge>
                         </div>
-                        <span className="muted">Déposée le <DateCourte valeur={preuve.date_depot} /></span>
+                        <span className="muted">
+                          Déposée le <DateCourte valeur={preuve.date_depot} />
+                        </span>
                         <code className="mono">SHA-256 · {preuve.hash_sha256}</code>
                       </div>
                       <Button
@@ -204,12 +231,17 @@ export default function Preuves({ session }) {
             )}
           </Card>
 
-          <div className="f5-confirm">
-            <Icon name="lock" />
-            <span>Une altération détectée bloque le téléchargement, marque la preuve comme suspecte et déclenche une entrée d’audit.</span>
-          </div>
+          <Help title="Intégrité et sécurité">
+            <p>
+              Les fichiers sont chiffrés avant d’être écrits sur le stockage.
+            </p>
+            <p>
+              Une altération détectée bloque le téléchargement, marque la preuve
+              comme suspecte et déclenche une entrée d’audit.
+            </p>
+          </Help>
         </div>
       )}
-    </>
+    </div>
   );
 }

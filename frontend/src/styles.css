@@ -334,9 +334,20 @@ pre {
 
 .page-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.page-head-copy {
+  min-width: 0;
+}
+
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
@@ -390,6 +401,35 @@ pre {
 
 .details pre {
   margin-top: 0.5rem;
+}
+
+.details-row {
+  margin-top: 0.5rem;
+}
+
+.details.help {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.85rem;
+  background: var(--surface-2);
+}
+
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.demo-links {
+  margin-top: 0.55rem;
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
 }
 
 .row {
@@ -483,6 +523,17 @@ pre {
   gap: 0.35rem;
 }
 
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.field-head .btn {
+  flex: 0 0 auto;
+}
+
 .field label {
   font-size: 0.8rem;
   font-weight: 600;
@@ -495,6 +546,7 @@ pre {
 }
 
 input[type="text"],
+input[type="date"],
 input[type="password"],
 input[type="number"],
 textarea,
@@ -526,19 +578,24 @@ select:focus {
 }
 
 input[type="file"] {
-  font-size: 0.82rem;
+  width: 100%;
+  padding: 0.4rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  background: #fff;
+  font-size: 0.8rem;
   color: var(--muted);
 }
 
 input[type="file"]::file-selector-button {
   margin-right: 0.6rem;
-  padding: 0.42rem 0.7rem;
+  padding: 0.35rem 0.65rem;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
@@ -783,6 +840,12 @@ input[type="file"]::file-selector-button {
   border-style: solid;
   border-color: #bbf7d0;
   background: var(--success-soft);
+}
+
+.capture-tile > label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #334155;
 }
 
 .capture-preview {

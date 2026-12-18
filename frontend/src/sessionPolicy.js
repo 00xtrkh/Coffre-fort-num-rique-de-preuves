@@ -13,7 +13,7 @@ const PAGE_PORTAIL = { id: "portail", titre: "Portail agent", icone: "key" };
 const PAGE_ENROLEMENT = { id: "enrolement", titre: "Enrôlement", icone: "user" };
 const PAGE_DEGRADE = { id: "degrade", titre: "Mode dégradé", icone: "lock" };
 const PAGE_PREUVES = { id: "preuves", titre: "Preuves", icone: "shield" };
-const PAGE_F5 = { id: "f5", titre: "Transfert & export", icone: "download" };
+const PAGE_F5 = { id: "f5", titre: "Transfert et export", icone: "download" };
 const PAGE_AUDIT = { id: "audit", titre: "Vérification audit", icone: "activity" };
 
 function stockageSession() {

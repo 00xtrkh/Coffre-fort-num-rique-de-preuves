@@ -11,6 +11,7 @@ import {
   CopyButton,
   Field,
   Icon,
+  PageHeader,
   Stepper,
 } from "./Ui.jsx";
 
@@ -174,199 +175,204 @@ export default function ModeDegrade({ session, onSession }) {
   }
 
   return (
-    <>
-      <div className="page-head">
-        <h1 className="page-title">Mode dégradé</h1>
-        <Badge tone="warning">F8</Badge>
-      </div>
+    <div className="narrow stack">
+      <PageHeader
+        title="Mode dégradé"
+        subtitle="Connexion de secours sans capteur biométrique."
+      />
 
-      <div className="stack narrow">
-        <Stepper steps={ETAPES} current={etape} />
-        {erreur && <Alert tone="danger">{erreur}</Alert>}
+      <Stepper steps={ETAPES} current={etape} />
+      {erreur && <Alert tone="danger">{erreur}</Alert>}
 
-        <Card
-          title="Demande"
-          icon="alert"
-          actions={<Badge tone={demande ? "info" : "neutral"}>{demande ? demande.statut : "À créer"}</Badge>}
-        >
-          <div className="capture-grid">
-            <Field label="Agent (UUID)" htmlFor="demandeurId">
-              <input
-                id="demandeurId"
-                value={demandeurId}
-                onChange={(event) => setDemandeurId(event.target.value)}
-                placeholder="6f1c2a…"
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="Motif" htmlFor="motif">
-              <input
-                id="motif"
-                value={motif}
-                onChange={(event) => setMotif(event.target.value)}
-              />
-            </Field>
-          </div>
-          <div className="row-between">
-            <Button icon="alert" onClick={demander} disabled={occupe}>
-              Créer
-            </Button>
-            {demande && (
-              <span className="row">
-                <code className="mono">{demande.demande_id}</code>
-                <CopyButton value={demande.demande_id} />
-              </span>
-            )}
-          </div>
-        </Card>
-
-        <Card
-          title="Validation"
-          icon="user"
-          actions={
-            <Badge
-              tone={
-                resultatValidation
-                  ? resultatValidation.statut === "APPROUVEE"
-                    ? "success"
-                    : "danger"
-                  : "neutral"
-              }
-            >
-              {resultatValidation ? resultatValidation.statut : "En attente"}
-            </Badge>
-          }
-        >
-          <Field
-            label="JWT du second agent"
-            htmlFor="validateurJeton"
-            hint="JWT d'un second agent DEPOSANT ou ENQUETEUR en portée complète (onglet Biométrie)."
-          >
-            <textarea
-              id="validateurJeton"
-              rows={2}
-              value={validateurJeton}
-              onChange={(event) => setValidateurJeton(event.target.value)}
-              placeholder="eyJhbGciOi…"
-            />
-          </Field>
-          <Field label="Demande" htmlFor="demandeId">
+      <Card
+        title="Demande"
+        icon="alert"
+        actions={
+          <Badge tone={demande ? "info" : "neutral"}>
+            {demande ? demande.statut : "À créer"}
+          </Badge>
+        }
+      >
+        <div className="capture-grid">
+          <Field label="Agent (UUID)" htmlFor="demandeurId">
             <input
-              id="demandeId"
-              value={demandeId}
-              onChange={(event) => setDemandeId(event.target.value)}
+              id="demandeurId"
+              value={demandeurId}
+              onChange={(event) => setDemandeurId(event.target.value)}
+              placeholder="6f1c2a…"
+              autoComplete="off"
             />
           </Field>
-          <div className="row">
-            <Button
-              variant="success"
-              icon="check"
-              onClick={() => valider("APPROUVER")}
-              disabled={occupe}
-            >
-              Approuver
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => valider("REFUSER")}
-              disabled={occupe}
-            >
-              Refuser
-            </Button>
-          </div>
-        </Card>
-
-        <Card
-          title="Preuve"
-          icon="key"
-          actions={
-            <Badge tone={approuvee ? "success" : "warning"}>
-              {approuvee ? "Approuvée" : "Validation requise"}
-            </Badge>
-          }
-        >
-          <Field label="Graine Ed25519" htmlFor="graineAlt">
-            <textarea
-              id="graineAlt"
-              rows={2}
-              value={graine}
-              onChange={(event) => setGraine(event.target.value)}
-              placeholder="base64 URL-safe"
+          <Field label="Motif" htmlFor="motif">
+            <input
+              id="motif"
+              value={motif}
+              onChange={(event) => setMotif(event.target.value)}
             />
           </Field>
-          <div className="capture-grid">
-            <Field label="Mot de passe" htmlFor="motDePasse">
-              <input
-                id="motDePasse"
-                type="password"
-                value={motDePasse}
-                onChange={(event) => setMotDePasse(event.target.value)}
-              />
-            </Field>
-            <Field label="Code TOTP" htmlFor="codeTotp">
-              <input
-                id="codeTotp"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={codeTotp}
-                onChange={(event) => setCodeTotp(event.target.value)}
-              />
-            </Field>
-          </div>
-          <div className="row">
-            <Button
-              variant="secondary"
-              icon="refresh"
-              onClick={obtenirDefi}
-              disabled={occupe}
-            >
-              Défi
-            </Button>
-            <Button icon="lock" onClick={finaliser} disabled={occupe || !nonce}>
-              Ouvrir la session
-            </Button>
-          </div>
-        </Card>
+        </div>
+        <div className="row-between">
+          <Button icon="alert" onClick={demander} disabled={occupe}>
+            Créer la demande
+          </Button>
+          {demande && (
+            <span className="row">
+              <code className="mono">{demande.demande_id}</code>
+              <CopyButton value={demande.demande_id} />
+            </span>
+          )}
+        </div>
+      </Card>
 
-        <Card
-          title="Session restreinte"
-          icon="lock"
-          actions={
-            <Badge tone={sessionRestreinte ? "warning" : "neutral"}>
-              {sessionRestreinte ? "Restreinte" : "Aucune"}
-            </Badge>
-          }
+      <Card
+        title="Validation"
+        icon="user"
+        actions={
+          <Badge
+            tone={
+              resultatValidation
+                ? resultatValidation.statut === "APPROUVEE"
+                  ? "success"
+                  : "danger"
+                : "neutral"
+            }
+          >
+            {resultatValidation ? resultatValidation.statut : "En attente"}
+          </Badge>
+        }
+      >
+        <Field
+          label="JWT du second agent"
+          htmlFor="validateurJeton"
+          hint="Session complète d’un agent déposant ou enquêteur."
         >
-          {sessionRestreinte ? (
-            <div className="result">
-              <div className="session-banner">
-                <Icon name="alert" size={18} />
-                <div>
-                  <strong>Consultation uniquement</strong>
-                  Dépôt, export et transfert interdits.
-                </div>
+          <textarea
+            id="validateurJeton"
+            rows={2}
+            value={validateurJeton}
+            onChange={(event) => setValidateurJeton(event.target.value)}
+            placeholder="eyJhbGciOi…"
+          />
+        </Field>
+        <Field label="Demande" htmlFor="demandeId">
+          <input
+            id="demandeId"
+            value={demandeId}
+            onChange={(event) => setDemandeId(event.target.value)}
+          />
+        </Field>
+        <div className="row">
+          <Button
+            variant="success"
+            icon="check"
+            onClick={() => valider("APPROUVER")}
+            disabled={occupe}
+          >
+            Approuver
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => valider("REFUSER")}
+            disabled={occupe}
+          >
+            Refuser
+          </Button>
+        </div>
+      </Card>
+
+      <Card
+        title="Preuve"
+        icon="key"
+        actions={
+          <Badge tone={approuvee ? "success" : "warning"}>
+            {approuvee ? "Approuvée" : "Validation requise"}
+          </Badge>
+        }
+      >
+        <Field label="Graine Ed25519" htmlFor="graineAlt">
+          <textarea
+            id="graineAlt"
+            rows={2}
+            value={graine}
+            onChange={(event) => setGraine(event.target.value)}
+            placeholder="base64 URL-safe"
+          />
+        </Field>
+        <div className="capture-grid">
+          <Field label="Mot de passe" htmlFor="motDePasse">
+            <input
+              id="motDePasse"
+              type="password"
+              value={motDePasse}
+              onChange={(event) => setMotDePasse(event.target.value)}
+            />
+          </Field>
+          <Field label="Code TOTP" htmlFor="codeTotp">
+            <input
+              id="codeTotp"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={codeTotp}
+              onChange={(event) => setCodeTotp(event.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="row">
+          <Button
+            variant="secondary"
+            icon="refresh"
+            onClick={obtenirDefi}
+            disabled={occupe}
+          >
+            Défi
+          </Button>
+          <Button icon="lock" onClick={finaliser} disabled={occupe || !nonce}>
+            Ouvrir la session
+          </Button>
+        </div>
+      </Card>
+
+      <Card
+        title="Session restreinte"
+        icon="lock"
+        actions={
+          <Badge tone={sessionRestreinte ? "warning" : "neutral"}>
+            {sessionRestreinte ? "Restreinte" : "Aucune"}
+          </Badge>
+        }
+      >
+        {sessionRestreinte ? (
+          <div className="result">
+            <div className="session-banner">
+              <Icon name="alert" size={18} />
+              <div>
+                <strong>Consultation uniquement</strong>
+                Dépôt, export et transfert interdits.
               </div>
-              <dl className="kv">
-                <dt>Rôle</dt>
-                <dd>{sessionRestreinte.role}</dd>
-                <dt>Agent</dt>
-                <dd>{sessionRestreinte.pseudonyme}</dd>
-                <dt>Validité</dt>
-                <dd>
-                  {sessionRestreinte.expireDans ?? sessionRestreinte.expire_dans} s
-                </dd>
-              </dl>
-              <div className="row-between">
+            </div>
+            <dl className="kv">
+              <dt>Rôle</dt>
+              <dd>{sessionRestreinte.role}</dd>
+              <dt>Agent</dt>
+              <dd>{sessionRestreinte.pseudonyme}</dd>
+              <dt>Validité</dt>
+              <dd>
+                {sessionRestreinte.expireDans ?? sessionRestreinte.expire_dans} s
+              </dd>
+            </dl>
+            <details className="details">
+              <summary>Jeton de session</summary>
+              <div className="row-between details-row">
                 <span className="muted">JWT</span>
                 <CopyButton value={sessionRestreinte.jeton} />
               </div>
               <pre className="jwt">{sessionRestreinte.jeton}</pre>
-            </div>
-          ) : (
-            <p className="muted">Aucune session restreinte.</p>
-          )}
-        </Card>
-      </div>
-    </>
+            </details>
+          </div>
+        ) : (
+          <p className="muted">Aucune session restreinte.</p>
+        )}
+      </Card>
+    </div>
   );
 }

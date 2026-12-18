@@ -128,7 +128,7 @@ def _recadrer_visage(image: np.ndarray, boite: np.ndarray) -> np.ndarray:
 def evaluer(image_bgr: np.ndarray, boite_visage: np.ndarray) -> ResultatVivacite:
     """Retourne les scores MiniFASNet pour une image BGR et une boîte XYXY.
 
-    Le modèle livré attend un crop BGR 80x80, ramené dans [0, 1], au format NCHW.
+    Le modèle livré attend un crop BGR 80x80 en float32, au format NCHW.
     Le softmax convertit ses trois logits en scores comparables entre les classes.
     """
     if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:
@@ -136,7 +136,7 @@ def evaluer(image_bgr: np.ndarray, boite_visage: np.ndarray) -> ResultatVivacite
 
     session = _charger_session()
     crop = _recadrer_visage(image_bgr, boite_visage)
-    entree = np.transpose(crop.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+    entree = np.transpose(crop.astype(np.float32), (2, 0, 1))[None, ...]
     logits = np.asarray(
         session.run([_nom_sortie], {_nom_entree: entree})[0], dtype=np.float64
     ).reshape(-1)

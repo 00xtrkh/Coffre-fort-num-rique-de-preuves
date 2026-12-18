@@ -22,8 +22,8 @@ licence accompagne le modèle.
 
 ONNX Runtime exécute l'inférence avec `CPUExecutionProvider`. Le poids reçoit une image
 BGR, le rectangle du visage détecté par InsightFace est agrandi selon l'échelle 2.7,
-puis le recadrage est redimensionné en 80 × 80, normalisé dans `[0, 1]` et converti en
-NCHW. Le modèle produit trois logits; le code applique softmax. La classe 1 signifie
+puis le recadrage est redimensionné en 80 × 80, converti en `float32` sans division
+par 255, et converti en NCHW. Le modèle produit trois logits; le code applique softmax. La classe 1 signifie
 « vivant », tandis que les classes 0 et 2 signifient « attaque ». Le code n'attribue
 pas un type précis à chacune des deux classes d'attaque.
 

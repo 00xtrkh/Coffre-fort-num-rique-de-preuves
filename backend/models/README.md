@@ -9,8 +9,8 @@ Il est utilisé pour le contrôle passif des présentations faciales dans F2.
 - Licence du modèle : Apache-2.0; voir `LICENSE-MiniFASNet.txt`.
 - Attribution amont : Minivision AI, <https://github.com/minivision-ai/Silent-Face-Anti-Spoofing>
 
-Le modèle attend un visage BGR recadré, redimensionné à 80 × 80, normalisé dans
-`[0, 1]` et converti au format NCHW. La classe de sortie 1 désigne un visage réel;
+Le modèle attend un visage BGR recadré, redimensionné à 80 × 80, converti en
+`float32` sans division par 255 et au format NCHW. La classe de sortie 1 désigne un visage réel;
 les classes 0 et 2 sont des attaques. L'implémentation amont n'attribue pas de façon
 fiable un type d'attaque particulier à chacune de ces deux classes. Le modèle est
 pré-entraîné : le projet ne l'entraîne pas.

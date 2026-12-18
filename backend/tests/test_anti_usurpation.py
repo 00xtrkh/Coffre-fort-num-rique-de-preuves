@@ -42,7 +42,7 @@ def test_mini_fasnet_interprete_classe_1_comme_visage_reel(
     assert resultat.accepte is accepte
     assert session.entree.shape == (1, 3, 80, 80)
     assert session.entree.dtype == np.float32
-    assert 0.0 <= float(session.entree.min()) <= float(session.entree.max()) <= 1.0
+    assert np.all(session.entree == np.float32(127.0))
     assert sum((resultat.score_attaque_0, resultat.score_vivant, resultat.score_attaque_2)) == pytest.approx(1.0)
     if classe_attendue == "vivant":
         assert resultat.score_vivant > resultat.score_attaque_0

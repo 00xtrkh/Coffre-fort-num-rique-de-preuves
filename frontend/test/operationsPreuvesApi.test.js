@@ -9,7 +9,7 @@ import {
   peutLireGlobalementF5,
 } from "../src/operationsPreuvesPolicy.js";
 
-const session = { jeton: "jwt-de-test" };
+const session = { active: true, charge: { portee: "COMPLETE", role: "DEPOSANT" }, role: "DEPOSANT" };
 
 test("l’interface autorise les demandes F5 aux déposants et enquêteurs détenteurs", () => {
   assert.equal(peutDemanderF5("DEPOSANT"), true);
@@ -21,16 +21,16 @@ test("l’interface autorise les demandes F5 aux déposants et enquêteurs déte
 test("l’accès F5 exige une portée complète et un rôle autorisé", () => {
   for (const role of ["DEPOSANT", "ENQUETEUR", "AUDITEUR", "ADMINISTRATEUR"]) {
     assert.equal(
-      peutAccederF5({ jeton: "j", role, charge: { portee: "COMPLETE" } }),
+      peutAccederF5({ active: true, role, charge: { portee: "COMPLETE" } }),
       true,
     );
     assert.equal(
-      peutAccederF5({ jeton: "j", role, charge: { portee: "CONSULTATION" } }),
+      peutAccederF5({ active: true, role, charge: { portee: "CONSULTATION" } }),
       false,
     );
   }
   assert.equal(
-    peutAccederF5({ jeton: "j", role: "INCONNU", charge: { portee: "COMPLETE" } }),
+    peutAccederF5({ active: true, role: "INCONNU", charge: { portee: "COMPLETE" } }),
     false,
   );
   assert.equal(peutAccederF5(null), false);
@@ -55,7 +55,7 @@ test("une demande transfère le motif et les identifiants métier avec le JWT", 
 
   assert.equal(requete.url, "/operations-preuves/transferts");
   assert.equal(requete.options.method, "POST");
-  assert.equal(requete.options.headers.Authorization, "Bearer jwt-de-test");
+  assert.equal(requete.options.credentials, "same-origin");
   assert.deepEqual(JSON.parse(requete.options.body), {
     preuve_id: "preuve-1",
     destinataire_id: "agent-2",
@@ -84,7 +84,7 @@ test("un export renvoie le Blob et le nom fourni par le serveur", async () => {
   };
   const resultat = await operationsPreuvesApi.executerExport(session, "req/1", fetchMock);
   assert.equal(optionsRecues.method, "POST");
-  assert.equal(optionsRecues.headers.Authorization, "Bearer jwt-de-test");
+  assert.equal(optionsRecues.credentials, "same-origin");
   assert.equal(resultat.filename, "export-preuve-1.zip");
   assert.equal(await resultat.blob.text(), "archive");
 });

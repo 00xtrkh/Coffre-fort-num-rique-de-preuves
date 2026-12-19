@@ -11,6 +11,11 @@ def pytest_configure() -> None:
     # A repository-local .env may contain real secrets; tests always use their
     # own ephemeral values and never load that file.
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+    os.environ["APP_ENV"] = "development"
+    os.environ["AUTH_COOKIE_MODE"] = "false"
+    os.environ["AUTH_ALLOW_BEARER"] = "true"
+    os.environ["PUBLIC_BASE_URL"] = "http://localhost:5173"
+    os.environ["MULTIPART_SPOOL_MAX_BYTES"] = str(32 * 1024 * 1024)
     # Ces tests couvrent F2/F7 sans classifier les captures de démonstration PAD.
     # La configuration d'exécution (.env.example) garde P3 activé par défaut.
     os.environ["FACE_LIVENESS_ENABLED"] = "false"

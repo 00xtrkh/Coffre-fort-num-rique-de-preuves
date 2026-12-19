@@ -1,0 +1,36 @@
+services:
+  backend:
+    environment:
+      APP_ENV: production
+      PUBLIC_BASE_URL: https://${APP_DOMAIN:?Set APP_DOMAIN}
+      AUTH_COOKIE_MODE: "true"
+      AUTH_ALLOW_BEARER: "false"
+      VITE_DEMO_ENABLED: "false"
+      DEMO_PASSWORD: ""
+
+  frontend:
+    build:
+      args:
+        VITE_DEMO_ENABLED: "false"
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN to a public DNS name pointing at this host}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL for certificate notices}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_started
+
+volumes:
+  caddy_data:
+  caddy_config:

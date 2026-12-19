@@ -14,8 +14,10 @@ TYPES_AUTORISES = {
 }
 
 
-async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Preuve:
-    """Dépose une preuve chiffrée et enregistre uniquement ses métadonnées."""
+async def deposer_preuve(
+    db: Session, fichier: UploadFile, agent_id: str, dossier_id: str
+) -> Preuve:
+    """Dépose une preuve chiffrée dans un dossier autorisé."""
 
     # F3 demande de contrôler le type et la taille avant le stockage.
     if fichier.content_type not in TYPES_AUTORISES:
@@ -34,6 +36,7 @@ async def deposer_preuve(db: Session, fichier: UploadFile, agent_id: str) -> Pre
     nom = (fichier.filename or "preuve.bin").replace("\\", "/").split("/")[-1]
     preuve = Preuve(
         id=preuve_id,
+        dossier_id=dossier_id,
         nom_fichier=nom,
         depose_par=agent_id,
         detenteur_actuel=agent_id,

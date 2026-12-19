@@ -34,7 +34,7 @@ function session(role, portee) {
   return {
     role,
     pseudonyme: "agent-test",
-    jeton: "jeton-test",
+    active: true,
     expireDans: 300,
     expireA: MAINTENANT + 300_000,
     charge: {
@@ -53,17 +53,21 @@ function ids(pages) {
 test("une session valide est enregistrée dans le stockage de l'onglet puis restaurée", () => {
   const stockage = memoire();
   const brute = {
+    active: true,
     role: "DEPOSANT",
     pseudonyme: "deposant-1",
-    jeton: "jwt-session",
+    agentId: "agent-1",
+    portee: "COMPLETE",
     expireDans: 300,
-    charge: { sub: "agent-1", role: "DEPOSANT", portee: "COMPLETE" },
+    expireA: MAINTENANT + 300_000,
+    charge: { sub: "agent-1", role: "DEPOSANT", portee: "COMPLETE", exp: Math.floor((MAINTENANT + 300_000) / 1000) },
   };
   const enregistree = enregistrerSession(brute, stockage, MAINTENANT);
+  assert.ok(enregistree);
   assert.equal(enregistree.expireA, MAINTENANT + 300_000);
-  assert.equal(JSON.parse(stockage.getItem(CLE_SESSION)).jeton, "jwt-session");
+  assert.equal(JSON.parse(stockage.getItem(CLE_SESSION)).active, true);
   const restauree = chargerSession(stockage, MAINTENANT + 1000);
-  assert.equal(restauree.jeton, "jwt-session");
+  assert.equal(restauree?.active, true);
   assert.equal(restauree.role, "DEPOSANT");
   assert.equal(restauree.charge.portee, "COMPLETE");
   effacerSession(stockage);
@@ -90,9 +94,11 @@ test("une session expirée, mal formée ou incohérente est refusée et effacée
 
 test("sans durée explicite, l'expiration est déduite de la charge JWT", () => {
   const brute = {
+    active: true,
     role: "ENQUETEUR",
     pseudonyme: "enqueteur-1",
-    jeton: "jwt-test",
+    agentId: "a1",
+    portee: "COMPLETE",
     charge: { sub: "a1", role: "ENQUETEUR", portee: "COMPLETE", exp: 2_000 },
   };
   const enregistree = enregistrerSession(brute, memoire(), 1_000);
@@ -128,7 +134,7 @@ test("la navigation suit le rôle et la portée de la session active", () => {
   const adminComplet = session("ADMINISTRATEUR", "COMPLETE");
   assert.equal(
     ids(pagesPourSession(adminComplet, MAINTENANT)),
-    "biometrie,portail,enrolement,degrade,f5,audit",
+    "biometrie,portail,enrolement,dossiers,degrade,f5,audit",
   );
   assert.equal(peutAdministrerAgents(adminComplet), true);
   assert.equal(peutConsulterPreuves(adminComplet), false);

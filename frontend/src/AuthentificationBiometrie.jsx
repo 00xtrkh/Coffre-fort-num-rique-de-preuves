@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-import { decoderChargeJwt, signerCaptures } from "./crypto.js";
+import { signerCaptures } from "./crypto.js";
+
+const DEMO_ENABLED = import.meta.env.DEV || import.meta.env.VITE_DEMO_ENABLED === "true";
 import { etatApresEchecVerification } from "./verificationPolicy.js";
 import {
   Alert,
   Badge,
   Button,
   Card,
-  CopyButton,
   Field,
   Help,
   Icon,
@@ -17,7 +18,6 @@ import {
 
 export default function AuthentificationBiometrie({ session, onSession }) {
   const [agentId, setAgentId] = useState("");
-  const [graine, setGraine] = useState("");
   const [nonce, setNonce] = useState("");
   const [defiEtat, setDefiEtat] = useState("");
   const [visage, setVisage] = useState(null);
@@ -110,7 +110,6 @@ export default function AuthentificationBiometrie({ session, onSession }) {
       if (!nonce) throw new Error("Obtenez d'abord un défi.");
       if (!visage) throw new Error("Fournissez une capture du visage.");
       if (!empreinte) throw new Error("Fournissez une image d'empreinte.");
-      if (!graine.trim()) throw new Error("Renseignez la graine Ed25519.");
 
       const visageOctets = new Uint8Array(await visage.arrayBuffer());
       const empreinteOctets = new Uint8Array(await empreinte.arrayBuffer());
@@ -118,7 +117,7 @@ export default function AuthentificationBiometrie({ session, onSession }) {
         nonce,
         visageOctets,
         empreinteOctets,
-        graine
+        agentId.trim()
       );
 
       const formulaire = new FormData();
@@ -137,11 +136,19 @@ export default function AuthentificationBiometrie({ session, onSession }) {
       if (!reponse.ok) throw new Error(corps.detail || "Authentification refusée.");
 
       const nouvelleSession = {
+        active: true,
         role: corps.role,
         pseudonyme: corps.pseudonyme,
-        jeton: corps.jeton,
+        agentId: corps.agent_id,
+        portee: corps.portee,
         expireDans: corps.expire_dans,
-        charge: decoderChargeJwt(corps.jeton),
+        expireA: corps.expire_a,
+        charge: {
+          sub: corps.agent_id,
+          role: corps.role,
+          portee: corps.portee,
+          exp: Math.floor(new Date(corps.expire_a).getTime() / 1000),
+        },
       };
       onSession?.(nouvelleSession);
       setNonce("");
@@ -166,7 +173,7 @@ export default function AuthentificationBiometrie({ session, onSession }) {
     <div className="stack">
       <PageHeader
         title="Authentification"
-        subtitle="Connectez-vous avec votre identifiant agent, votre graine et vos captures."
+        subtitle="Connectez-vous avec votre identifiant agent, la clé locale non-exportable et vos captures."
       />
 
       <div className="grid-auth">
@@ -179,16 +186,6 @@ export default function AuthentificationBiometrie({ session, onSession }) {
                 onChange={(event) => setAgentId(event.target.value)}
                 placeholder="6f1c2a…"
                 autoComplete="off"
-              />
-            </Field>
-
-            <Field label="Graine Ed25519" htmlFor="graine">
-              <textarea
-                id="graine"
-                rows={2}
-                value={graine}
-                onChange={(event) => setGraine(event.target.value)}
-                placeholder="base64 URL-safe"
               />
             </Field>
 
@@ -268,17 +265,16 @@ export default function AuthentificationBiometrie({ session, onSession }) {
               Vérifier
             </Button>
 
-            <details className="details">
-              <summary>Captures de démonstration</summary>
-              <div className="row demo-links">
-                <IconLink href="/demo/visage.png" download>
-                  visage.png
-                </IconLink>
-                <IconLink href="/demo/empreinte.png" download>
-                  empreinte.png
-                </IconLink>
-              </div>
-            </details>
+            {DEMO_ENABLED && (
+              <details className="details">
+                <summary>Captures de démonstration (jeu de recherche)</summary>
+                <div className="row demo-links">
+                  <IconLink href="/demo/visage.png" download>visage.png</IconLink>
+                  <IconLink href="/demo/empreinte.png" download>empreinte.png</IconLink>
+                </div>
+                <p className="field-hint">Données publiques de démonstration uniquement; ne pas les associer à un compte réel.</p>
+              </details>
+            )}
           </Card>
         </div>
 
@@ -287,34 +283,26 @@ export default function AuthentificationBiometrie({ session, onSession }) {
             title="Session"
             icon="lock"
             actions={
-              session?.jeton ? (
+              session?.active ? (
                 <Badge tone="success">Active</Badge>
               ) : (
                 <Badge tone="neutral">Aucune</Badge>
               )
             }
           >
-            {session?.jeton ? (
+            {session?.active ? (
               <div className="result">
                 <dl className="kv">
                   <dt>Rôle</dt>
                   <dd>{session.role}</dd>
                   <dt>Agent</dt>
                   <dd>{session.pseudonyme}</dd>
-                  <dt>Validité</dt>
-                  <dd>{session.expireDans} s</dd>
+                  <dt>Portée</dt>
+                  <dd>{session.portee}</dd>
+                  <dt>Expire à</dt>
+                  <dd>{new Date(session.expireA).toLocaleTimeString()}</dd>
                 </dl>
-                <details className="details">
-                  <summary>Jeton et charge utile</summary>
-                  <div className="row-between details-row">
-                    <span className="muted">JWT</span>
-                    <CopyButton value={session.jeton} />
-                  </div>
-                  <pre className="jwt">{session.jeton}</pre>
-                  <pre className="claims">
-                    {JSON.stringify(session.charge, null, 2)}
-                  </pre>
-                </details>
+                <Alert tone="info">Le jeton de session est conservé dans un cookie HttpOnly et n’est pas affiché ni copiable depuis la page.</Alert>
               </div>
             ) : (
               <p className="muted">Aucune session active.</p>
@@ -323,11 +311,10 @@ export default function AuthentificationBiometrie({ session, onSession }) {
 
           <Help title="À propos de la connexion">
             <p>
-              Le défi est signé localement avec votre graine Ed25519, puis
-              vérifié avec vos captures.
+              Le défi et les empreintes des captures sont signés localement avec la clé non-exportable de ce navigateur.
             </p>
             <p>
-              La graine et les images ne sont pas enregistrées par le navigateur.
+              Les captures ne sont pas sauvegardées par l’application; la clé reste dans IndexedDB du profil navigateur. Elle n’est pas synchronisée ni récupérable par le serveur.
             </p>
           </Help>
         </div>

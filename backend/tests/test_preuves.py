@@ -13,7 +13,9 @@ from app.securite.jetons import (
     PORTEE_CONSULTATION,
     creer_jeton,
 )
-from app.stockage.database import Agent, JournalAudit, Preuve, Role, SessionLocal, init_db
+from app.stockage.database import Agent, Dossier, DossierAgent, JournalAudit, Preuve, Role, SessionLocal, init_db
+
+DOSSIER_TEST_ID = "00000000-0000-4000-8000-000000000001"
 
 
 def _jeton(role: str, portee: str = PORTEE_COMPLETE) -> str:
@@ -44,6 +46,19 @@ def _jeton(role: str, portee: str = PORTEE_COMPLETE) -> str:
                 cle_publique=os.urandom(32),
             )
         )
+        db.flush()
+        dossier = db.get(Dossier, DOSSIER_TEST_ID)
+        if dossier is None:
+            dossier = Dossier(
+                id=DOSSIER_TEST_ID,
+                reference="DOSSIER-TEST",
+                intitule="Périmètre de test isolé",
+                statut="ACTIF",
+                cree_par=agent.id,
+            )
+            db.add(dossier)
+            db.flush()
+        db.add(DossierAgent(dossier_id=dossier.id, agent_id=agent.id, affecte_par=agent.id))
         db.commit()
     return creer_jeton(agent, portee=portee)
 

@@ -11,14 +11,15 @@ async function lireReponse(reponse) {
   return corps;
 }
 
-function entete(session) {
-  return { Authorization: `Bearer ${session?.jeton || ""}` };
+function entete() {
+  return {};
 }
 
 async function changerStatut(session, agentId, action, fetchImpl) {
   return lireReponse(
     await fetchImpl(`/agents/${encodeURIComponent(agentId)}/${action}`, {
       method: "POST",
+      credentials: "same-origin",
       headers: entete(session),
     })
   );
@@ -33,7 +34,7 @@ export const agentsApi = {
     changerStatut(session, agentId, "revocation", fetchImpl),
 
   lister: async (session, fetchImpl = fetch) =>
-    lireReponse(await fetchImpl("/agents", { headers: entete(session) })),
+    lireReponse(await fetchImpl("/agents", { credentials: "same-origin", headers: entete(session) })),
 
   enroler: async (session, entree, fetchImpl = fetch) => {
     const formulaire = new FormData();
@@ -46,6 +47,7 @@ export const agentsApi = {
     return lireReponse(
       await fetchImpl("/agents", {
         method: "POST",
+        credentials: "same-origin",
         headers: entete(session),
         body: formulaire,
       })

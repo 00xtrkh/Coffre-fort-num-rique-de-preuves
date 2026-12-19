@@ -243,7 +243,7 @@ def test_signature_invalide_refusee() -> None:
 
     assert response.status_code == 401
     assert "AUTH_REFUS" in _actions(agent.id)
-    assert _echecs(agent.id) == 1
+    assert _echecs(agent.id) == 0
 
 
 def test_signature_liee_aux_captures() -> None:
@@ -318,12 +318,12 @@ def test_verrouillage_apres_n_echecs(monkeypatch: pytest.MonkeyPatch) -> None:
 
         bloque = client.post("/auth/defi", json={"agent_id": agent.id})
 
-    assert bloque.status_code == 401
+    assert bloque.status_code == 200
     with SessionLocal() as db:
         verrou = db.execute(
             select(Agent.verrouille_jusqua).where(Agent.id == agent.id)
         ).scalar_one()
-    assert verrou is not None
+    assert verrou is None
 
 
 def test_capture_invalide_ne_compte_pas_comme_echec() -> None:

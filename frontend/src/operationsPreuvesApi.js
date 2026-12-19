@@ -3,8 +3,8 @@ const BASE = "/operations-preuves";
 async function reponseJson(url, session, options = {}, fetchImpl = fetch) {
   const reponse = await fetchImpl(url, {
     ...options,
+    credentials: "same-origin",
     headers: {
-      Authorization: `Bearer ${session?.jeton || ""}`,
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
     },
@@ -21,8 +21,8 @@ export const operationsPreuvesApi = {
     reponseJson(`${BASE}/tableau-de-bord`, session, {}, fetchImpl),
   preuves: (session, fetchImpl) =>
     reponseJson(`${BASE}/preuves`, session, {}, fetchImpl),
-  destinataires: (session, fetchImpl) =>
-    reponseJson(`${BASE}/destinataires`, session, {}, fetchImpl),
+  destinataires: (session, dossierId, fetchImpl) =>
+    reponseJson(`${BASE}/destinataires?dossier_id=${encodeURIComponent(dossierId)}`, session, {}, fetchImpl),
   historique: (session, fetchImpl) =>
     reponseJson(`${BASE}/demandes`, session, {}, fetchImpl),
   enAttente: (session, fetchImpl) =>
@@ -60,7 +60,7 @@ export const operationsPreuvesApi = {
   executerExport: async (session, id, fetchImpl = fetch) => {
     const reponse = await fetchImpl(
       `${BASE}/demandes/${encodeURIComponent(id)}/executer-export`,
-      { method: "POST", headers: { Authorization: `Bearer ${session?.jeton || ""}` } },
+      { method: "POST", credentials: "same-origin" },
     );
     if (!reponse.ok) {
       const corps = await reponse.json().catch(() => ({}));

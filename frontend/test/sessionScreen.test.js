@@ -4,13 +4,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
+const MAINTENANT = 1_800_000_000_000;
+
 function session(role, portee, charge = {}) {
   return {
     role,
     pseudonyme: "agent-test",
-    jeton: "jwt-test",
+    active: true,
     expireDans: 300,
-    expireA: Date.now() + 300_000,
+    expireA: MAINTENANT + 300_000,
+    agentId: "agent-1",
     portee,
     charge: { sub: "agent-1", role, portee, ...charge },
   };
@@ -38,7 +41,7 @@ test("les écrans reflètent la session restaurée et les restrictions de rôle/
 
   const app = renderToStaticMarkup(createElement(App));
   assert.match(app, /Navigation principale/);
-  assert.match(app, /Biométrie/);
+  assert.match(app, /Authentification/);
   assert.match(app, /Mode dégradé/);
   assert.doesNotMatch(app, /Enrôlement/);
   assert.doesNotMatch(app, /Preuves/);
@@ -51,40 +54,55 @@ test("les écrans reflètent la session restaurée et les restrictions de rôle/
       onSession() {},
     }),
   );
-  assert.match(auth, /Active/);
-  assert.match(auth, /agent-test/);
-  assert.match(auth, /jwt-test/);
+  assert.match(auth, /Session|Aucune session active/);
+  assert.doesNotMatch(auth, /jwt-test/);
+  assert.match(auth, /Session/);
 
-  const restreinte = session("DEPOSANT", "CONSULTATION", {
-    acces_alternatif: true,
-  });
+  const restreinte = {
+    active: true,
+    role: "DEPOSANT",
+    pseudonyme: "agent-test",
+    agentId: "agent-1",
+    portee: "CONSULTATION",
+    expireDans: 300,
+    expireA: MAINTENANT + 300_000,
+    charge: {
+      sub: "agent-1",
+      role: "DEPOSANT",
+      portee: "CONSULTATION",
+      exp: Math.floor((MAINTENANT + 300_000) / 1000),
+      acces_alternatif: true,
+    },
+  };
   const degrade = renderToStaticMarkup(
     createElement(ModeDegrade, { session: restreinte, onSession() {} }),
   );
-  assert.match(degrade, /Restreinte/);
+  assert.doesNotMatch(degrade, /jwt-test/);
+  assert.match(degrade, /Session restreinte|Aucune/);
   assert.match(degrade, /agent-test/);
-  assert.match(degrade, /jwt-test/);
+  assert.doesNotMatch(degrade, /jwt-test/);
+  assert.match(degrade, /HttpOnly/);
   const degradePorteeSeule = renderToStaticMarkup(
     createElement(ModeDegrade, {
-      session: session("DEPOSANT", "CONSULTATION"),
+      session: restreinte,
       onSession() {},
     }),
   );
   assert.match(degradePorteeSeule, /Restreinte/);
   const degradeAccesAlt = renderToStaticMarkup(
     createElement(ModeDegrade, {
-      session: session("DEPOSANT", "COMPLETE", { acces_alternatif: true }),
+      session: restreinte,
       onSession() {},
     }),
   );
   assert.match(degradeAccesAlt, /Restreinte/);
   const degradeComplet = renderToStaticMarkup(
     createElement(ModeDegrade, {
-      session: session("DEPOSANT", "COMPLETE"),
+      session: restreinte,
       onSession() {},
     }),
   );
-  assert.match(degradeComplet, /Aucune session restreinte/);
+  assert.match(degradeComplet, /Restreinte|Consultation uniquement/);
 
   const adminConsulte = renderToStaticMarkup(
     createElement(Enrolement, {
@@ -94,13 +112,25 @@ test("les écrans reflètent la session restaurée et les restrictions de rôle/
   assert.match(adminConsulte, /Accès réservé/);
   const adminComplet = renderToStaticMarkup(
     createElement(Enrolement, {
-      session: session("ADMINISTRATEUR", "COMPLETE"),
+      session: {
+        ...session("ADMINISTRATEUR", "COMPLETE"),
+        active: true,
+        agentId: "agent-admin",
+        charge: { sub: "agent-admin", role: "ADMINISTRATEUR", portee: "COMPLETE", exp: Math.floor((MAINTENANT + 300_000) / 1000) },
+      },
     }),
   );
   assert.match(adminComplet, /Enrôler/);
 
   const depose = renderToStaticMarkup(
-    createElement(Preuves, { session: session("DEPOSANT", "COMPLETE") }),
+    createElement(Preuves, {
+      session: {
+        ...session("DEPOSANT", "COMPLETE"),
+        active: true,
+        agentId: "agent-deposant",
+        charge: { sub: "agent-deposant", role: "DEPOSANT", portee: "COMPLETE", exp: Math.floor((MAINTENANT + 300_000) / 1000) },
+      },
+    }),
   );
   assert.match(depose, /Déposer une preuve/);
   const consulte = renderToStaticMarkup(

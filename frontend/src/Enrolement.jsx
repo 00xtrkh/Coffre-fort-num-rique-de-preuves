@@ -365,10 +365,9 @@ export default function Enrolement({ session }) {
               <code>{resultat.id}</code> <CopyButton value={resultat.id} />
             </dd>
           </dl>
-          <p className="muted">
-            Communiquez cet identifiant à l’agent : il se connectera avec sa
-            graine privée dans l’onglet Biométrie.
-          </p>
+          <Alert tone="warning" title="Activation en attente">
+            L’agent doit ouvrir son propre profil de navigateur, saisir cet identifiant dans Portail agent pour lier sa clé locale, puis réussir une première authentification. Le compte restera EN_ENROLEMENT jusqu’à cette preuve de possession.
+          </Alert>
         </Card>
       )}
 

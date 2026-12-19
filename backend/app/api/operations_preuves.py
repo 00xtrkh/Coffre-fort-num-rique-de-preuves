@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, or_, select
@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 from ..securite.jetons import PORTEE_COMPLETE
 from ..securite.limitation import limiter
 from ..securite.rbac import exiger_role
-from ..stockage.database import Agent, DemandeValidation, Preuve, get_db
+from ..stockage.database import Agent, DossierAgent, DemandeValidation, Preuve, get_db
+from ..stockage.dossier_service import exiger_membre_dossier
 from ..stockage.operations_preuves import (
     ROLES_DEMANDE,
     ROLES_DECISION,
@@ -134,24 +135,36 @@ def preuves_detenu(
     acteur = _acteur(db, claims, ROLES_OPERATION)
     preuves = db.scalars(
         select(Preuve)
-        .where(Preuve.detenteur_actuel == acteur.id, Preuve.statut == "INTEGRE")
+        .join(DossierAgent, DossierAgent.dossier_id == Preuve.dossier_id)
+        .where(
+            Preuve.detenteur_actuel == acteur.id,
+            Preuve.statut == "INTEGRE",
+            DossierAgent.agent_id == acteur.id,
+        )
         .order_by(Preuve.date_depot.desc())
     )
     return [
-        {"id": p.id, "nom_fichier": p.nom_fichier, "hash_sha256": p.hash_sha256, "date_depot": p.date_depot}
+        {"id": p.id, "dossier_id": p.dossier_id, "nom_fichier": p.nom_fichier, "hash_sha256": p.hash_sha256, "date_depot": p.date_depot}
         for p in preuves
     ]
 
 
 @router.get("/destinataires")
 def destinataires(
+    dossier_id: Annotated[str, Query(min_length=36, max_length=36)],
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[dict, Depends(exiger_role(*ROLES_OPERATION, portees=_SESSION_COMPLETE))],
 ) -> list[dict[str, str]]:
     acteur = _acteur(db, claims, ROLES_OPERATION)
+    exiger_membre_dossier(db, dossier_id, acteur.id)
     agents = db.scalars(
         select(Agent)
-        .where(Agent.id != acteur.id, Agent.statut == "ACTIF")
+        .join(DossierAgent, DossierAgent.agent_id == Agent.id)
+        .where(
+            Agent.id != acteur.id,
+            Agent.statut == "ACTIF",
+            DossierAgent.dossier_id == dossier_id,
+        )
         .order_by(Agent.pseudonyme)
     )
     return [
@@ -222,12 +235,17 @@ def demandes_en_attente(
     db: Annotated[Session, Depends(get_db)],
     claims: Annotated[dict, Depends(exiger_role(*ROLES_CONSULTATION_GLOBALE, *ROLES_DECISION, portees=_SESSION_COMPLETE))],
 ) -> list[dict]:
-    _acteur(db, claims, (*ROLES_CONSULTATION_GLOBALE, *ROLES_DECISION))
-    demandes = db.scalars(
-        select(DemandeValidation)
-        .where(DemandeValidation.statut == "EN_ATTENTE")
-        .order_by(DemandeValidation.date_demande)
+    acteur = _acteur(db, claims, (*ROLES_CONSULTATION_GLOBALE, *ROLES_DECISION))
+    requete = select(DemandeValidation).where(
+        DemandeValidation.statut == "EN_ATTENTE"
     )
+    if acteur.role.nom not in ROLES_CONSULTATION_GLOBALE:
+        requete = (
+            requete.join(Preuve, Preuve.id == DemandeValidation.preuve_id)
+            .join(DossierAgent, DossierAgent.dossier_id == Preuve.dossier_id)
+            .where(DossierAgent.agent_id == acteur.id)
+        )
+    demandes = db.scalars(requete.order_by(DemandeValidation.date_demande))
     return [vue_demande(db, demande) for demande in demandes]
 
 

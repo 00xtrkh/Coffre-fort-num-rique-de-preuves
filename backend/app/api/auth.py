@@ -3,10 +3,10 @@
 import base64
 import logging
 import os
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,12 +19,15 @@ from ..decision.authentification import evaluer
 from ..securite.chiffrement import dechiffrer_gabarit
 from ..securite.etat_agent import (
     agent_utilisable,
+    en_utc,
     enregistrer_echec,
     reinitialiser_echecs,
 )
 from ..securite.jetons import creer_jeton, duree_jeton_secondes
+from ..securite.sessions import clear_session_cookie, cookie_mode, set_session_cookie
 from ..securite.limitation import limiter, verifier_limite_agent
 from ..securite.nonces import consommer_defi, creer_defi
+from ..securite.rbac import exiger_role
 from ..securite.signatures import message_a_signer, verifier_signature
 from ..stockage.database import Agent, GabaritBiometrique, get_db
 from ..stockage.journal_service import journaliser
@@ -56,6 +59,20 @@ async def _lire_capture(
     return contenu
 
 
+def _agent_authentifiable(agent: Agent | None) -> bool:
+    if agent is None:
+        return False
+    if agent.statut == "ACTIF":
+        return agent_utilisable(agent)
+    if agent.statut != "EN_ENROLEMENT":
+        return False
+    if agent.date_fin_habilitation is not None and agent.date_fin_habilitation < datetime.now(UTC).date():
+        return False
+    if agent.verrouille_jusqua is not None and en_utc(agent.verrouille_jusqua) > datetime.now(UTC):
+        return False
+    return True
+
+
 class DemandeDefi(BaseModel):
     agent_id: str
 
@@ -67,9 +84,23 @@ class ReponseDefi(BaseModel):
 
 
 class ReponseAuth(BaseModel):
-    jeton: str
+    # In cookie mode the bearer credential is never returned to JavaScript.
     type: str = "Bearer"
+    jeton: str | None = None
     expire_dans: int
+    expire_a: datetime
+    agent_id: str
+    portee: str
+    role: str
+    pseudonyme: str
+
+
+class ReponseSession(BaseModel):
+    active: bool = True
+    expire_dans: int
+    expire_a: datetime
+    agent_id: str
+    portee: str
     role: str
     pseudonyme: str
 
@@ -143,7 +174,7 @@ def obtenir_defi(
 ) -> ReponseDefi:
     verifier_limite_agent("auth_defi_agent", demande.agent_id, 20, 60)
     agent = db.get(Agent, demande.agent_id)
-    if not agent_utilisable(agent):
+    if not _agent_authentifiable(agent):
         # Demander un défi n'est pas une tentative d'authentification : aucun
         # échec n'est compté pour éviter qu'un tiers verrouille un agent actif.
         _refuser(db, agent, incrementer=False)
@@ -167,11 +198,12 @@ async def verifier(
     signature: Annotated[str, Form()],
     visage: Annotated[UploadFile, File()],
     empreinte: Annotated[UploadFile, File()],
+    response: Response,
     db: Annotated[Session, Depends(get_db)],
 ) -> ReponseAuth:
     verifier_limite_agent("auth_verifier_agent", agent_id, 15, 60)
     agent = db.get(Agent, agent_id)
-    if not agent_utilisable(agent):
+    if not _agent_authentifiable(agent):
         _refuser(db, agent, incrementer=False)
 
     try:
@@ -205,7 +237,8 @@ async def verifier(
     )
     if not verifier_signature(agent.cle_publique, message, signature_bytes):
         logger.warning("Signature Ed25519 invalide pour l'agent %s", agent.id)
-        _refuser(db, agent)
+        # Un appelant sans preuve de possession de la clé ne peut pas verrouiller le compte.
+        _refuser(db, agent, incrementer=False)
 
     gabarits = _charger_gabarits(db, agent.id)
     scores_precalcules = {}
@@ -264,9 +297,15 @@ async def verifier(
         )
         _refuser(db, agent)
 
+    activation_initiale = agent.statut == "EN_ENROLEMENT"
+    if activation_initiale:
+        agent.statut = "ACTIF"
     reinitialiser_echecs(db, agent, commit=False)
-    jeton = creer_jeton(agent)
+    duree = duree_jeton_secondes()
+    jeton = creer_jeton(agent, duree_secondes=duree)
     try:
+        if activation_initiale:
+            journaliser(db, agent, "ACTIVATION_AGENT", commit=False)
         journaliser(db, agent, "AUTH_OK", commit=False)
         db.commit()
     except Exception as exc:
@@ -274,9 +313,41 @@ async def verifier(
         raise HTTPException(
             status_code=503, detail="Journalisation indisponible"
         ) from exc
+    if cookie_mode():
+        set_session_cookie(response, jeton, duree)
     return ReponseAuth(
-        jeton=jeton,
-        expire_dans=duree_jeton_secondes(),
+        jeton=None if cookie_mode() else jeton,
+        expire_dans=duree,
+        expire_a=datetime.now(UTC) + timedelta(seconds=duree),
+        agent_id=agent.id,
+        portee="COMPLETE",
         role=agent.role.nom,
         pseudonyme=agent.pseudonyme,
     )
+
+
+@router.get("/session", response_model=ReponseSession)
+def session_active(
+    db: Annotated[Session, Depends(get_db)],
+    claims: Annotated[dict, Depends(exiger_role())],
+) -> ReponseSession:
+    """Retourne les métadonnées sûres d'une session HttpOnly, jamais le JWT."""
+    agent = db.get(Agent, claims["sub"])
+    if agent is None:
+        raise HTTPException(status_code=401, detail="Session invalide")
+    expiration = datetime.fromtimestamp(float(claims["exp"]), tz=UTC)
+    return ReponseSession(
+        expire_dans=max(0, int((expiration - datetime.now(UTC)).total_seconds())),
+        expire_a=expiration,
+        agent_id=agent.id,
+        portee=claims.get("portee", "COMPLETE"),
+        role=agent.role.nom,
+        pseudonyme=agent.pseudonyme,
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response) -> Response:
+    clear_session_cookie(response)
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response

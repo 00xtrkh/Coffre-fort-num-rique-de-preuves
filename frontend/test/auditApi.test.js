@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { listerEntreesAudit, verifierJournal } from "../src/auditApi.js";
 
-test("la vérification transmet le jeton de session et retourne le rapport", async () => {
+test("la vérification utilise la session HttpOnly et retourne le rapport", async () => {
   const fetchOriginal = globalThis.fetch;
   let requete;
   globalThis.fetch = async (url, options) => {
@@ -14,7 +14,7 @@ test("la vérification transmet le jeton de session et retourne le rapport", asy
     const resultat = await verifierJournal({ jeton: "jwt-test" });
     assert.equal(requete.url, "/audit/verification");
     assert.equal(requete.options.method, "GET");
-    assert.equal(requete.options.headers.Authorization, "Bearer jwt-test");
+    assert.equal(requete.options.credentials, "same-origin");
     assert.deepEqual(resultat, { valide: true, entrees_verifiees: 3 });
   } finally {
     globalThis.fetch = fetchOriginal;
@@ -57,7 +57,7 @@ test("l'historique demande une page réelle avec le JWT et les paramètres", asy
     );
     assert.equal(requete.url, "/audit/entrees?limit=2&offset=4");
     assert.equal(requete.options.method, "GET");
-    assert.equal(requete.options.headers.Authorization, "Bearer jwt-audit");
+    assert.equal(requete.options.credentials, "same-origin");
     assert.deepEqual(resultat, page);
   } finally {
     globalThis.fetch = fetchOriginal;

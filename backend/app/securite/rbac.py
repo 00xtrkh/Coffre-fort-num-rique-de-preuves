@@ -1,14 +1,17 @@
 """Contrôle d'accès basé sur les rôles (RBAC) à partir du JWT."""
 
+import os
 from collections.abc import Callable
 from datetime import date
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from ..stockage.database import Agent, get_db
 from .jetons import ErreurJeton, decoder_jeton
+from .sessions import COOKIE_NAME, cookie_mode
 
 
 def session_toujours_valide(db: Session, claims: dict) -> bool:
@@ -33,21 +36,34 @@ def exiger_role(
     """Construit une dépendance FastAPI exigeant un rôle et/ou une portée."""
 
     def dependance(
+        request: Request,
         db: Annotated[Session, Depends(get_db)],
         authorization: Annotated[str | None, Header()] = None,
+        session_cookie: Annotated[str | None, Cookie(alias=COOKIE_NAME)] = None,
     ) -> dict:
-        if not authorization or not authorization.lower().startswith("bearer "):
+        allow_bearer = os.getenv("AUTH_ALLOW_BEARER", "true").strip().lower() in {"1", "true", "yes", "on"}
+        bearer = None
+        if authorization and authorization.lower().startswith("bearer ") and allow_bearer:
+            bearer = authorization.split(" ", 1)[1].strip()
+        jeton = session_cookie if cookie_mode() else None
+        if bearer:
+            jeton = bearer
+        if not jeton:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Jeton manquant",
+                detail="Session manquante",
             )
-        jeton = authorization.split(" ", 1)[1].strip()
+        if session_cookie and cookie_mode() and request.method.upper() not in {"GET", "HEAD", "OPTIONS"} and not bearer:
+            origin = request.headers.get("origin")
+            public_origin = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").rstrip("/")
+            if not origin or origin.rstrip("/") != public_origin:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origine de requête refusée")
         try:
             claims = decoder_jeton(jeton)
         except ErreurJeton as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Jeton invalide",
+                detail="Session invalide ou expirée",
             ) from exc
 
         if roles and claims.get("role") not in roles:

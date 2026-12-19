@@ -1,111 +1,121 @@
-const PREFIXE_PKCS8_ED25519 = new Uint8Array([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04,
-  0x22, 0x04, 0x20,
-]);
+function exigerWebCrypto() {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error("WebCrypto indisponible (HTTPS ou localhost requis).");
+  }
+}
 
 export function b64urlDecode(valeur) {
   let texte = valeur.replace(/-/g, "+").replace(/_/g, "/");
   while (texte.length % 4) texte += "=";
   const binaire = atob(texte);
-  const octets = new Uint8Array(binaire.length);
-  for (let i = 0; i < binaire.length; i++) octets[i] = binaire.charCodeAt(i);
-  return octets;
+  return Uint8Array.from(binaire, (caractere) => caractere.charCodeAt(0));
 }
 
 export function b64urlEncode(octets) {
   let binaire = "";
-  octets.forEach((octet) => {
-    binaire += String.fromCharCode(octet);
+  octets.forEach((octet) => { binaire += String.fromCharCode(octet); });
+  return btoa(binaire).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function ouvrirStore() {
+  if (!globalThis.indexedDB) {
+    throw new Error("Le stockage sécurisé de clé n’est pas disponible dans ce navigateur.");
+  }
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("coffre-agent-keys-v1", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("credentials", { keyPath: "id" });
+    request.onerror = () => reject(request.error || new Error("Ouverture du coffre de clés impossible."));
+    request.onsuccess = () => resolve(request.result);
   });
-  return btoa(binaire).replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-async function importerCleEd25519(graineB64) {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("WebCrypto indisponible (HTTPS ou localhost requis).");
-  }
-  const graine = b64urlDecode(graineB64.trim());
-  if (graine.length !== 32) {
-    throw new Error("La graine Ed25519 doit contenir 32 octets.");
-  }
-  const pkcs8 = new Uint8Array(PREFIXE_PKCS8_ED25519.length + graine.length);
-  pkcs8.set(PREFIXE_PKCS8_ED25519, 0);
-  pkcs8.set(graine, PREFIXE_PKCS8_ED25519.length);
-  return crypto.subtle.importKey("pkcs8", pkcs8, { name: "Ed25519" }, false, [
-    "sign",
-  ]);
+const indexedDbStore = {
+  async put(id, value) {
+    const db = await ouvrirStore();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("credentials", "readwrite");
+      tx.objectStore("credentials").put({ id, value });
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error("Écriture de clé impossible.")); };
+    });
+  },
+  async get(id) {
+    const db = await ouvrirStore();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("credentials", "readonly");
+      const request = tx.objectStore("credentials").get(id);
+      request.onsuccess = () => resolve(request.result?.value ?? null);
+      request.onerror = () => reject(request.error || new Error("Lecture de clé impossible."));
+      tx.oncomplete = () => db.close();
+    });
+  },
+  async delete(id) {
+    const db = await ouvrirStore();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("credentials", "readwrite");
+      tx.objectStore("credentials").delete(id);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error || new Error("Suppression de clé impossible.")); };
+    });
+  },
+};
+
+// Test-only adapter; production always uses IndexedDB structured-clone storage.
+export function creerStoreMemoire() {
+  const valeurs = new Map();
+  return {
+    put: async (id, value) => valeurs.set(id, value),
+    get: async (id) => valeurs.get(id) ?? null,
+    delete: async (id) => valeurs.delete(id),
+  };
 }
 
-async function messageASigner(nonceB64, visage, empreinte) {
+function storeOuDefaut(store) {
+  return store || indexedDbStore;
+}
+
+export async function associerCleAgent(agentId, keyId, store) {
+  if (!agentId?.trim() || !keyId) throw new Error("Identifiant d’agent ou de clé manquant.");
+  await storeOuDefaut(store).put(`agent:${agentId.trim()}`, keyId);
+}
+
+export async function signerCaptures(nonceB64, visage, empreinte, agentId, store) {
+  exigerWebCrypto();
+  const stockage = storeOuDefaut(store);
+  const keyId = await stockage.get(`agent:${agentId.trim()}`);
+  if (!keyId) throw new Error("Aucune clé non-exportable n’est liée à cet agent sur ce navigateur.");
+  const cle = await stockage.get(`key:${keyId}`);
+  if (!cle || cle.extractable) throw new Error("Clé privée locale absente ou exportable; ré-enrôlez cet appareil.");
   const nonce = b64urlDecode(nonceB64);
-  const empreinteVisage = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", visage)
-  );
-  const empreinteEmpreinte = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", empreinte)
-  );
-  const separateur = new Uint8Array([0x7c]);
-  const total =
-    nonce.length + 1 + empreinteVisage.length + 1 + empreinteEmpreinte.length;
-  const message = new Uint8Array(total);
+  const hashVisage = new Uint8Array(await crypto.subtle.digest("SHA-256", visage));
+  const hashEmpreinte = new Uint8Array(await crypto.subtle.digest("SHA-256", empreinte));
+  const message = new Uint8Array(nonce.length + 66);
   let position = 0;
-  message.set(nonce, position);
-  position += nonce.length;
-  message.set(separateur, position);
-  position += 1;
-  message.set(empreinteVisage, position);
-  position += empreinteVisage.length;
-  message.set(separateur, position);
-  position += 1;
-  message.set(empreinteEmpreinte, position);
-  return message;
-}
-
-export async function signerCaptures(nonceB64, visage, empreinte, graineB64) {
-  const cle = await importerCleEd25519(graineB64);
-  const message = await messageASigner(nonceB64, visage, empreinte);
-  const signature = new Uint8Array(
-    await crypto.subtle.sign("Ed25519", cle, message)
-  );
+  message.set(nonce, position); position += nonce.length;
+  message[position++] = 0x7c;
+  message.set(hashVisage, position); position += hashVisage.length;
+  message[position++] = 0x7c;
+  message.set(hashEmpreinte, position);
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", cle, message));
   return b64urlEncode(signature);
 }
 
-export async function signerNonce(nonceB64, graineB64) {
-  const cle = await importerCleEd25519(graineB64);
-  const nonce = b64urlDecode(nonceB64);
-  const signature = new Uint8Array(
-    await crypto.subtle.sign("Ed25519", cle, nonce)
-  );
+export async function signerNonce(nonceB64, agentId, store) {
+  exigerWebCrypto();
+  const stockage = storeOuDefaut(store);
+  const keyId = await stockage.get(`agent:${agentId.trim()}`);
+  if (!keyId) throw new Error("Aucune clé non-exportable n’est liée à cet agent sur ce navigateur.");
+  const cle = await stockage.get(`key:${keyId}`);
+  if (!cle || cle.extractable) throw new Error("Clé privée locale absente ou exportable; ré-enrôlez cet appareil.");
+  const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", cle, b64urlDecode(nonceB64)));
   return b64urlEncode(signature);
 }
 
-export function decoderChargeJwt(jeton) {
-  const charge = jeton.split(".")[1];
-  if (!charge) throw new Error("JWT illisible.");
-  const octets = b64urlDecode(charge);
-  return JSON.parse(new TextDecoder().decode(octets));
-}
-
-/**
- * F1 : génère la paire de clés Ed25519 de l'agent sur son propre poste.
- * Seule la clé publique est transmise à l'administrateur ; la graine
- * (clé privée) reste dans le navigateur de l'agent et n'est jamais envoyée à l'API.
- */
-export async function genererPaireEd25519() {
-  if (!globalThis.crypto?.subtle) {
-    throw new Error("WebCrypto indisponible (HTTPS ou localhost requis).");
-  }
-  const paire = await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
-    "sign",
-    "verify",
-  ]);
-  const publique = new Uint8Array(
-    await crypto.subtle.exportKey("raw", paire.publicKey)
-  );
-  const pkcs8 = new Uint8Array(
-    await crypto.subtle.exportKey("pkcs8", paire.privateKey)
-  );
-  // Le PKCS#8 Ed25519 se termine par la graine de 32 octets.
-  const graine = pkcs8.slice(pkcs8.length - 32);
-  return { clePublique: b64urlEncode(publique), graine: b64urlEncode(graine) };
+export async function genererPaireEd25519(store) {
+  exigerWebCrypto();
+  const paire = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+  const clePublique = b64urlEncode(new Uint8Array(await crypto.subtle.exportKey("raw", paire.publicKey)));
+  const keyId = crypto.randomUUID();
+  await storeOuDefaut(store).put(`key:${keyId}`, paire.privateKey);
+  return { clePublique, keyId };
 }

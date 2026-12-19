@@ -109,12 +109,48 @@ class DefiNonce(Base):
     utilise: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class Dossier(Base):
+    """Périmètre d'accès explicite à un ensemble de preuves."""
+
+    __tablename__ = "dossier"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    reference: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    intitule: Mapped[str] = mapped_column(String(160))
+    statut: Mapped[str] = mapped_column(String(20), default="ACTIF")
+    cree_par: Mapped[str] = mapped_column(String(36), ForeignKey("agent.id"))
+    cree_le: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
+class DossierAgent(Base):
+    """Affectation explicite d'un agent au périmètre d'un dossier."""
+
+    __tablename__ = "dossier_agent"
+    __table_args__ = (Index("ix_dossier_agent_agent", "agent_id", "dossier_id"),)
+
+    dossier_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("dossier.id", ondelete="CASCADE"), primary_key=True
+    )
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent.id", ondelete="CASCADE"), primary_key=True
+    )
+    affecte_par: Mapped[str] = mapped_column(String(36), ForeignKey("agent.id"))
+    affecte_le: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class Preuve(Base):
     """Métadonnées d'une preuve; le contenu reste dans le fichier chiffré."""
 
     __tablename__ = "preuve"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    dossier_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("dossier.id"), nullable=True, index=True
+    )
     nom_fichier: Mapped[str] = mapped_column(String(255))
     depose_par: Mapped[str] = mapped_column(String(36))
     detenteur_actuel: Mapped[str] = mapped_column(String(36))
@@ -442,10 +478,27 @@ def assurer_colonne_pas_totp(moteur: Engine) -> None:
         )
 
 
+def assurer_colonne_dossier_preuve(moteur: Engine) -> None:
+    """Migration additive : les preuves historiques restent sans dossier et donc invisibles aux opérateurs."""
+    colonnes = {
+        colonne["name"] for colonne in sa_inspect(moteur).get_columns(Preuve.__tablename__)
+    }
+    if "dossier_id" not in colonnes:
+        with moteur.begin() as connexion:
+            connexion.execute(
+                text("ALTER TABLE preuve ADD COLUMN dossier_id VARCHAR(36) REFERENCES dossier(id)")
+            )
+    with moteur.begin() as connexion:
+        connexion.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_preuve_dossier_id ON preuve (dossier_id)")
+        )
+
+
 def init_db() -> None:
     """Crée les tables du prototype si elles n'existent pas encore."""
 
     Base.metadata.create_all(bind=engine)
+    assurer_colonne_dossier_preuve(engine)
     assurer_colonne_pas_totp(engine)
     # Index isolé (sans muter les métadonnées globales) pour les bases créées
     # avant l'ajout de la purge des nonces. SQLite et PostgreSQL acceptent

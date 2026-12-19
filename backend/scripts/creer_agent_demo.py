@@ -164,10 +164,14 @@ def main() -> int:
     analyseur = argparse.ArgumentParser(description=__doc__)
     analyseur.add_argument("visage", nargs="?", default=str(DEMO / "visage.png"))
     analyseur.add_argument("empreinte", nargs="?", default=str(DEMO / "empreinte.png"))
-    analyseur.add_argument(
-        "--mot-de-passe", default=os.getenv("DEMO_PASSWORD", "demo-password")
-    )
+    analyseur.add_argument("--mot-de-passe", default=os.getenv("DEMO_PASSWORD") or None)
     arguments = analyseur.parse_args()
+    if os.getenv("APP_ENV", "development").lower() == "production":
+        print("Le script de démonstration est interdit en profil production.", file=sys.stderr)
+        return 2
+    if not arguments.mot_de_passe or len(arguments.mot_de_passe) < 16:
+        print("Fournir --mot-de-passe (au moins 16 caractères); aucune valeur par défaut n'est autorisée.", file=sys.stderr)
+        return 2
 
     visage = Path(arguments.visage)
     empreinte = Path(arguments.empreinte)

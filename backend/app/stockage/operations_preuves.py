@@ -14,7 +14,8 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from .database import Agent, DemandeValidation, Preuve
+from .database import Agent, DossierAgent, DemandeValidation, Preuve
+from .dossier_service import est_membre_dossier, exiger_membre_dossier
 from .depot import consulter_preuve
 from .fichiers import FichierPreuveError
 from .journal_service import journaliser
@@ -110,7 +111,7 @@ def _preuve(db: Session, preuve_id: str) -> Preuve:
     return preuve
 
 
-def _destinataire(db: Session, agent_id: str, demandeur_id: str) -> Agent:
+def _destinataire(db: Session, agent_id: str, demandeur_id: str, dossier_id: str) -> Agent:
     if agent_id == demandeur_id:
         raise HTTPException(status_code=422, detail="Le destinataire doit être un autre agent")
     agent = db.get(Agent, agent_id)
@@ -123,8 +124,9 @@ def _destinataire(db: Session, agent_id: str, demandeur_id: str) -> Agent:
             agent.date_fin_habilitation is not None
             and agent.date_fin_habilitation < date.today()
         )
+        or not est_membre_dossier(db, dossier_id, agent_id)
     ):
-        raise HTTPException(status_code=422, detail="Destinataire inexistant ou non autorisé")
+        raise HTTPException(status_code=422, detail="Destinataire inexistant ou non autorisé dans ce dossier")
     return agent
 
 
@@ -143,6 +145,8 @@ def creer_demande(
     if not isinstance(motif, str) or not motif.strip():
         raise HTTPException(status_code=422, detail="Le motif de la demande est obligatoire")
     preuve = _preuve(db, preuve_id)
+    if preuve.dossier_id is None or not est_membre_dossier(db, preuve.dossier_id, agent.id):
+        raise HTTPException(status_code=404, detail="Preuve introuvable")
     if preuve.detenteur_actuel != agent.id:
         raise HTTPException(status_code=403, detail="Seul le détenteur actuel peut demander l'opération")
     if preuve.statut != "INTEGRE":
@@ -150,7 +154,7 @@ def creer_demande(
     if type_demande == "TRANSFERT":
         if not destinataire_id:
             raise HTTPException(status_code=422, detail="Destinataire obligatoire pour un transfert")
-        _destinataire(db, destinataire_id, agent.id)
+        _destinataire(db, destinataire_id, agent.id, preuve.dossier_id)
     elif destinataire_id is not None:
         raise HTTPException(status_code=422, detail="Un export ne comporte pas de destinataire")
 
@@ -216,6 +220,9 @@ def valider_demande(
     if motif_refus is not None:
         motif_refus = motif_refus.strip()
     demande = _demande(db, demande_id)
+    preuve = _preuve(db, demande.preuve_id)
+    if preuve.dossier_id is None or not est_membre_dossier(db, preuve.dossier_id, validateur.id):
+        raise HTTPException(status_code=404, detail="Demande introuvable")
     if demande.demandeur_id == validateur.id:
         raise HTTPException(status_code=403, detail="L'auto-approbation est interdite")
     if demande.statut != "EN_ATTENTE":
@@ -252,6 +259,9 @@ def _demande_a_executer(
     db: Session, agent: Agent, demande_id: str, type_demande: str
 ) -> DemandeValidation:
     demande = _demande(db, demande_id)
+    preuve = _preuve(db, demande.preuve_id)
+    if preuve.dossier_id is None or not est_membre_dossier(db, preuve.dossier_id, agent.id):
+        raise HTTPException(status_code=404, detail="Demande introuvable")
     if demande.demandeur_id != agent.id:
         raise HTTPException(status_code=403, detail="Seul le demandeur peut exécuter l'opération")
     if demande.type_demande != type_demande:
@@ -354,8 +364,11 @@ def executer_transfert(db: Session, agent: Agent, demande_id: str) -> DemandeVal
             destinataire.date_fin_habilitation is not None
             and destinataire.date_fin_habilitation < date.today()
         )
+        or preuve is None
+        or preuve.dossier_id is None
+        or not est_membre_dossier(db, preuve.dossier_id, destinataire.id)
     ):
-        raison_echec = "Destinataire devenu inactif ou non autorisé"
+        raison_echec = "Destinataire devenu inactif ou non autorisé dans le dossier"
 
     if raison_echec:
         _marquer_echec(db, demande, agent, "ECHEC_TRANSFERT", raison_echec)
@@ -554,7 +567,9 @@ def demandes_visibles(db: Session, agent: Agent) -> list[DemandeValidation]:
     return list(
         db.scalars(
             select(DemandeValidation)
-            .where(or_(*conditions))
+            .join(Preuve, Preuve.id == DemandeValidation.preuve_id)
+            .join(DossierAgent, DossierAgent.dossier_id == Preuve.dossier_id)
+            .where(or_(*conditions), DossierAgent.agent_id == agent.id)
             .order_by(DemandeValidation.date_demande.desc())
         )
     )
@@ -562,9 +577,14 @@ def demandes_visibles(db: Session, agent: Agent) -> list[DemandeValidation]:
 
 def demande_visible(db: Session, agent: Agent, demande_id: str) -> DemandeValidation:
     demande = _demande(db, demande_id)
+    preuve = _preuve(db, demande.preuve_id)
     autorise = (
         agent.role.nom in ROLES_CONSULTATION_GLOBALE
-        or agent.id in (demande.demandeur_id, demande.destinataire_id, demande.validateur_id)
+        or (
+            agent.id in (demande.demandeur_id, demande.destinataire_id, demande.validateur_id)
+            and preuve.dossier_id is not None
+            and est_membre_dossier(db, preuve.dossier_id, agent.id)
+        )
     )
     if not autorise:
         raise HTTPException(status_code=404, detail="Demande introuvable")

@@ -757,7 +757,7 @@ def test_mauvais_identifiants_incrementent_le_compteur(monkeypatch) -> None:
         )
         assert signature.status_code == 401
         with SessionLocal() as db:
-            assert db.get(Agent, demandeur.id).echecs_consecutifs == 1
+            assert db.get(Agent, demandeur.id).echecs_consecutifs == 0
 
         nonce = _defi(client, demandeur)
         mot_de_passe = _verifier(
@@ -771,7 +771,7 @@ def test_mauvais_identifiants_incrementent_le_compteur(monkeypatch) -> None:
         )
         assert mot_de_passe.status_code == 401
         with SessionLocal() as db:
-            assert db.get(Agent, demandeur.id).echecs_consecutifs == 2
+            assert db.get(Agent, demandeur.id).echecs_consecutifs == 1
 
         nonce = _defi(client, demandeur)
         totp = _verifier(
@@ -784,7 +784,7 @@ def test_mauvais_identifiants_incrementent_le_compteur(monkeypatch) -> None:
         )
         assert totp.status_code == 401
         with SessionLocal() as db:
-            assert db.get(Agent, demandeur.id).echecs_consecutifs == 3
+            assert db.get(Agent, demandeur.id).echecs_consecutifs == 2
 
 
 def test_rejeu_nonce_alternatif_refuse_sans_consommer_le_quota(

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { decoderChargeJwt, signerNonce } from "./crypto.js";
+import { signerNonce } from "./crypto.js";
 import { peutValiderAlternatif } from "./sessionPolicy.js";
 import { etatApresEchecVerification } from "./verificationPolicy.js";
 import {
@@ -21,10 +21,8 @@ export default function ModeDegrade({ session, onSession }) {
   const [demandeurId, setDemandeurId] = useState("");
   const [motif, setMotif] = useState("Capteur biométrique hors service");
   const [demande, setDemande] = useState(null);
-  const [validateurJeton, setValidateurJeton] = useState("");
   const [demandeId, setDemandeId] = useState("");
   const [resultatValidation, setResultatValidation] = useState(null);
-  const [graine, setGraine] = useState("");
   const [motDePasse, setMotDePasse] = useState("");
   const [codeTotp, setCodeTotp] = useState("");
   const [nonce, setNonce] = useState("");
@@ -32,15 +30,9 @@ export default function ModeDegrade({ session, onSession }) {
   const [occupe, setOccupe] = useState(false);
 
   const sessionRestreinte =
-    session?.jeton &&
-    (session?.charge?.acces_alternatif === true ||
-      session?.charge?.portee === "CONSULTATION")
+    session?.active === true && session?.charge?.portee === "CONSULTATION"
       ? session
       : null;
-
-  useEffect(() => {
-    setValidateurJeton(peutValiderAlternatif(session) ? session.jeton : "");
-  }, [session]);
 
   const approuvee =
     resultatValidation?.statut === "APPROUVEE" ||
@@ -82,15 +74,14 @@ export default function ModeDegrade({ session, onSession }) {
     setOccupe(true);
     try {
       if (!demandeId.trim()) throw new Error("Renseignez la demande.");
-      if (!validateurJeton.trim()) throw new Error("JWT du second agent requis.");
+      if (!peutValiderAlternatif(session)) {
+        throw new Error("Connectez d’abord le compte complet du second agent.");
+      }
       const reponse = await fetch(
         `/auth/alternatif/${encodeURIComponent(demandeId.trim())}/valider`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${validateurJeton.trim()}`,
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ decision }),
         }
       );
@@ -132,11 +123,10 @@ export default function ModeDegrade({ session, onSession }) {
       if (!demandeurId.trim()) throw new Error("Renseignez l'agent.");
       if (!demandeId.trim()) throw new Error("Renseignez la demande.");
       if (!nonce) throw new Error("Obtenez d'abord un défi.");
-      if (!graine.trim()) throw new Error("Graine Ed25519 requise.");
       if (!motDePasse) throw new Error("Mot de passe requis.");
       if (!codeTotp.trim()) throw new Error("Code TOTP requis.");
 
-      const signature = await signerNonce(nonce, graine);
+      const signature = await signerNonce(nonce, demandeurId.trim());
       const formulaire = new FormData();
       formulaire.append("agent_id", demandeurId.trim());
       formulaire.append("demande_id", demandeId.trim());
@@ -153,9 +143,20 @@ export default function ModeDegrade({ session, onSession }) {
       const corps = await reponse.json();
       if (!reponse.ok) throw new Error(corps.detail || "Accès refusé.");
       const sessionLimitee = {
-        ...corps,
+        active: true,
+        role: corps.role,
+        pseudonyme: corps.pseudonyme,
+        agentId: corps.agent_id,
+        portee: corps.portee,
         expireDans: corps.expire_dans,
-        charge: decoderChargeJwt(corps.jeton),
+        expireA: corps.expire_a,
+        charge: {
+          sub: corps.agent_id,
+          role: corps.role,
+          portee: corps.portee,
+          exp: Math.floor(new Date(corps.expire_a).getTime() / 1000),
+          acces_alternatif: true,
+        },
       };
       onSession?.(sessionLimitee);
       setNonce("");
@@ -241,19 +242,11 @@ export default function ModeDegrade({ session, onSession }) {
           </Badge>
         }
       >
-        <Field
-          label="JWT du second agent"
-          htmlFor="validateurJeton"
-          hint="Session complète d’un agent déposant ou enquêteur."
-        >
-          <textarea
-            id="validateurJeton"
-            rows={2}
-            value={validateurJeton}
-            onChange={(event) => setValidateurJeton(event.target.value)}
-            placeholder="eyJhbGciOi…"
-          />
-        </Field>
+        <Alert tone={peutValiderAlternatif(session) ? "success" : "info"}>
+          {peutValiderAlternatif(session)
+            ? `Session validateur active : ${session.pseudonyme}. L’identité du validateur est prise dans le cookie HttpOnly.`
+            : "Le second agent doit d’abord s’authentifier ici avec sa propre session complète; aucun jeton ne doit être copié ou partagé."}
+        </Alert>
         <Field label="Demande" htmlFor="demandeId">
           <input
             id="demandeId"
@@ -289,15 +282,7 @@ export default function ModeDegrade({ session, onSession }) {
           </Badge>
         }
       >
-        <Field label="Graine Ed25519" htmlFor="graineAlt">
-          <textarea
-            id="graineAlt"
-            rows={2}
-            value={graine}
-            onChange={(event) => setGraine(event.target.value)}
-            placeholder="base64 URL-safe"
-          />
-        </Field>
+        <Alert tone="info">La signature est réalisée par la clé locale non-exportable de l’agent demandeur; aucune graine privée n’est saisie ici.</Alert>
         <div className="capture-grid">
           <Field label="Mot de passe" htmlFor="motDePasse">
             <input
@@ -360,14 +345,7 @@ export default function ModeDegrade({ session, onSession }) {
                 {sessionRestreinte.expireDans ?? sessionRestreinte.expire_dans} s
               </dd>
             </dl>
-            <details className="details">
-              <summary>Jeton de session</summary>
-              <div className="row-between details-row">
-                <span className="muted">JWT</span>
-                <CopyButton value={sessionRestreinte.jeton} />
-              </div>
-              <pre className="jwt">{sessionRestreinte.jeton}</pre>
-            </details>
+            <p className="muted">Le jeton de consultation est HttpOnly; il n’est pas accessible à JavaScript.</p>
           </div>
         ) : (
           <p className="muted">Aucune session restreinte.</p>

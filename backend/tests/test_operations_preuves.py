@@ -17,6 +17,8 @@ from app.main import app
 from app.securite.jetons import PORTEE_COMPLETE, PORTEE_CONSULTATION, creer_jeton
 from app.stockage.database import (
     Agent,
+    Dossier,
+    DossierAgent,
     DemandeValidation,
     JournalAudit,
     Preuve,
@@ -28,6 +30,7 @@ from app.stockage.journal_db import verifier_journal_sql
 from app.stockage.journal_service import journaliser as journaliser_reel
 
 ROLE_IDS = {"DEPOSANT": 1, "ENQUETEUR": 2, "ADMINISTRATEUR": 3, "AUDITEUR": 4}
+DOSSIER_TEST_ID = "00000000-0000-4000-8000-000000000001"
 
 
 def _agent(role_nom: str, *, statut: str = "ACTIF") -> dict[str, str]:
@@ -49,6 +52,19 @@ def _agent(role_nom: str, *, statut: str = "ACTIF") -> dict[str, str]:
                 cle_publique=os.urandom(32),
             )
         )
+        db.flush()
+        dossier = db.get(Dossier, DOSSIER_TEST_ID)
+        if dossier is None:
+            dossier = Dossier(
+                id=DOSSIER_TEST_ID,
+                reference="DOSSIER-F5-TEST",
+                intitule="Périmètre F5 de test",
+                statut="ACTIF",
+                cree_par=identifiant,
+            )
+            db.add(dossier)
+            db.flush()
+        db.add(DossierAgent(dossier_id=dossier.id, agent_id=identifiant, affecte_par=identifiant))
         db.commit()
     return {"id": identifiant, "pseudonyme": pseudonyme, "role": role_nom}
 

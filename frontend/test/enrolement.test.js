@@ -3,20 +3,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { agentsApi } from "../src/agentsApi.js";
-import { b64urlDecode, genererPaireEd25519, signerNonce } from "../src/crypto.js";
+import { associerCleAgent, b64urlDecode, creerStoreMemoire, genererPaireEd25519, signerNonce } from "../src/crypto.js";
 
-const session = { jeton: "jwt-admin" };
+const session = { active: true, charge: { portee: "COMPLETE", role: "ADMINISTRATEUR" }, role: "ADMINISTRATEUR" };
 
-test("la paire Ed25519 générée produit une clé publique et une graine de 32 octets", async () => {
-  const { clePublique, graine } = await genererPaireEd25519();
+test("la paire Ed25519 générée produit une clé publique de 32 octets et une clé privée non-exportable", async () => {
+  const store = (await import("../src/crypto.js")).creerStoreMemoire();
+  const { clePublique, keyId } = await genererPaireEd25519(store);
   assert.equal(b64urlDecode(clePublique).length, 32);
-  assert.equal(b64urlDecode(graine).length, 32);
+  assert.ok(keyId);
 });
 
 test("la graine générée signe un défi vérifiable avec la clé publique envoyée", async () => {
-  const { clePublique, graine } = await genererPaireEd25519();
+  const store = (await import("../src/crypto.js")).creerStoreMemoire();
+  const { clePublique, keyId } = await genererPaireEd25519(store);
   const nonce = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-  const signature = await signerNonce(nonce, graine);
+  await associerCleAgent("agent-1", keyId, store);
+  const signature = await signerNonce(nonce, "agent-1", store);
   const cle = await crypto.subtle.importKey(
     "raw",
     b64urlDecode(clePublique),
@@ -33,7 +36,7 @@ test("la graine générée signe un défi vérifiable avec la clé publique envo
   assert.equal(valide, true);
 });
 
-test("l'enrôlement envoie le JWT, la clé publique et les captures, jamais la graine", async () => {
+test("l'enrôlement envoie la session HttpOnly, la clé publique et les captures, jamais une graine", async () => {
   let requete;
   const fetchMock = async (url, options) => {
     requete = { url, options };
@@ -57,7 +60,7 @@ test("l'enrôlement envoie le JWT, la clé publique et les captures, jamais la g
   assert.equal(resultat.statut, "ACTIF");
   assert.equal(requete.url, "/agents");
   assert.equal(requete.options.method, "POST");
-  assert.equal(requete.options.headers.Authorization, "Bearer jwt-admin");
+  assert.equal(requete.options.credentials, "same-origin");
   const corps = requete.options.body;
   assert.equal(corps.get("pseudonyme"), "enqueteur-07");
   assert.equal(corps.get("cle_publique"), "cle-publique");
@@ -86,7 +89,7 @@ for (const [methode, action] of [
   ["reactiver", "reactivation"],
   ["revoquer", "revocation"],
 ]) {
-  test(`F7 : ${methode} appelle POST /agents/{id}/${action} avec le JWT`, async () => {
+  test(`F7 : ${methode} appelle POST /agents/{id}/${action} avec une session HttpOnly`, async () => {
     let requete;
     const fetchMock = async (url, options) => {
       requete = { url, options };
@@ -95,7 +98,7 @@ for (const [methode, action] of [
     await agentsApi[methode](session, "agent-1", fetchMock);
     assert.equal(requete.url, `/agents/agent-1/${action}`);
     assert.equal(requete.options.method, "POST");
-    assert.equal(requete.options.headers.Authorization, "Bearer jwt-admin");
+    assert.equal(requete.options.credentials, "same-origin");
   });
 }
 

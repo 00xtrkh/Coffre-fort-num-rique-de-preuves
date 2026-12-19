@@ -218,7 +218,7 @@ def test_qualite_insuffisante_refusee_sans_creer_agent(client, admin):
 # ------------------------------------------------------------------ parcours complet
 @besoin_modele
 def test_enrolement_complet_puis_authentification(client, admin):
-    """E2E F1 : enrôlement → agent ACTIF → gabarits chiffrés → journal → connexion F2."""
+    """E2E F1 : enrôlement → preuve de possession → activation → gabarits chiffrés → journal → connexion F2."""
     privee, publique = _cle()
     pseudonyme = f"enquetrice-{uuid4().hex[:6]}"
     visage_octets = VISAGE.read_bytes()
@@ -232,7 +232,7 @@ def test_enrolement_complet_puis_authentification(client, admin):
     )
     assert reponse.status_code == 201, reponse.text
     corps = reponse.json()
-    assert corps["statut"] == "ACTIF"
+    assert corps["statut"] == "EN_ENROLEMENT"
     assert corps["role"] == "ENQUETEUR"
     agent_id = corps["id"]
 
@@ -264,7 +264,7 @@ def test_enrolement_complet_puis_authentification(client, admin):
 
     # L'agent apparaît dans la liste de l'administrateur.
     liste = client.get("/agents", headers=_entete(admin)).json()
-    assert any(a["id"] == agent_id and a["statut"] == "ACTIF" for a in liste)
+    assert any(a["id"] == agent_id and a["statut"] == "EN_ENROLEMENT" for a in liste)
 
     # Le nouvel agent peut s'authentifier en F2 avec sa clé privée.
     defi = client.post("/auth/defi", json={"agent_id": agent_id}).json()

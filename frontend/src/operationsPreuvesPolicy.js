@@ -15,7 +15,7 @@ export function peutLireGlobalementF5(role) {
 
 export function peutAccederF5(session) {
   return Boolean(
-    session?.jeton &&
+    session?.active === true &&
       session?.charge?.portee === "COMPLETE" &&
       (peutDemanderF5(session?.role) || peutLireGlobalementF5(session?.role)),
   );

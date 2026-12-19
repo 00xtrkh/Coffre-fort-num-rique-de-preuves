@@ -1,5 +1,8 @@
 """Validation de la configuration de sécurité au démarrage du backend."""
 
+import os
+from urllib.parse import urlsplit
+
 from ..decision import authentification
 from ..stockage.ancrage import (
     identifiant_cle_ancrage,
@@ -83,8 +86,50 @@ def valider_cles_journal_et_ancrage() -> None:
         )
 
 
+def valider_profil_execution() -> None:
+    """Échoue fermé si un lancement production n'a pas ses garde-fous déclarés.
+
+    Ces valeurs sont des prérequis opérationnels déclaratifs, pas une preuve de
+    conformité CNDP; les validations humaines restent nécessaires.
+    """
+    profil = os.getenv("APP_ENV", "development").strip().lower()
+    if profil not in {"development", "production"}:
+        raise ValueError("APP_ENV doit être development ou production")
+    if profil != "production":
+        return
+
+    origine = os.getenv("PUBLIC_BASE_URL", "").strip()
+    parsed = urlsplit(origine)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ValueError("APP_ENV=production exige PUBLIC_BASE_URL en HTTPS")
+    if os.getenv("AUTH_COOKIE_MODE", "false").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise ValueError("APP_ENV=production exige AUTH_COOKIE_MODE=true")
+    if os.getenv("AUTH_ALLOW_BEARER", "true").strip().lower() in {"1", "true", "yes", "on"}:
+        raise ValueError("APP_ENV=production exige AUTH_ALLOW_BEARER=false")
+    if os.getenv("FACE_LIVENESS_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise ValueError("APP_ENV=production refuse FACE_LIVENESS_ENABLED=false")
+    if os.getenv("VITE_DEMO_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}:
+        raise ValueError("APP_ENV=production refuse les assets de démonstration")
+    if os.getenv("DEMO_PASSWORD", "").strip():
+        raise ValueError("APP_ENV=production refuse DEMO_PASSWORD")
+
+    for variable in ("RETENTION_PREUVE_JOURS", "RETENTION_GABARIT_JOURS", "RETENTION_JOURNAL_JOURS"):
+        try:
+            valeur = int(os.getenv(variable, ""))
+        except ValueError as exc:
+            raise ValueError(f"APP_ENV=production exige {variable} positif et approuvé") from exc
+        if valeur < 1:
+            raise ValueError(f"APP_ENV=production exige {variable} positif et approuvé")
+    if os.getenv("RETENTION_ENFORCER", "").strip() != "external":
+        raise ValueError("APP_ENV=production exige un contrôle de rétention externe vérifié")
+    for variable in ("DATA_GOVERNANCE_REVIEW_ID", "CNDP_FORMALITY_REFERENCE"):
+        if not os.getenv(variable, "").strip():
+            raise ValueError(f"APP_ENV=production exige une valeur documentée pour {variable}")
+
+
 def valider_configuration() -> None:
     """Valide toute la configuration de sécurité requise par le backend."""
+    valider_profil_execution()
     valider_secret_jeton()
     valider_cles_chiffrement()
     valider_parametres_authentification()

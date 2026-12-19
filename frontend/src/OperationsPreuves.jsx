@@ -130,17 +130,32 @@ export default function OperationsPreuves({ session }) {
       api.tableauDeBord(session),
       api.historique(session),
       roleOperation ? api.preuves(session) : Promise.resolve([]),
-      roleOperation ? api.destinataires(session) : Promise.resolve([]),
       roleDecision || roleLectureFile ? api.enAttente(session) : Promise.resolve([]),
     ]);
     setTableau(resultat[0]);
     setDemandes(resultat[1]);
     setPreuves(resultat[2]);
-    setDestinataires(resultat[3]);
-    setEnAttente(resultat[4]);
-    setPreuveId((courant) => courant || resultat[2][0]?.id || "");
-    setDestinataireId((courant) => courant || resultat[3][0]?.id || "");
+    setEnAttente(resultat[3]);
+    setPreuveId((courant) => resultat[2].some((p) => p.id === courant) ? courant : (resultat[2][0]?.id || ""));
   }, [accesF5, roleOperation, roleDecision, roleLectureFile, session]);
+
+  useEffect(() => {
+    let actif = true;
+    const preuve = preuves.find((p) => p.id === preuveId);
+    if (!roleOperation || !preuve?.dossier_id) {
+      setDestinataires([]);
+      setDestinataireId("");
+      return () => { actif = false; };
+    }
+    api.destinataires(session, preuve.dossier_id)
+      .then((liste) => {
+        if (!actif) return;
+        setDestinataires(liste);
+        setDestinataireId((courant) => liste.some((a) => a.id === courant) ? courant : (liste[0]?.id || ""));
+      })
+      .catch((e) => { if (actif) setErreur(e.message); });
+    return () => { actif = false; };
+  }, [session, roleOperation, preuves, preuveId]);
 
   useEffect(() => {
     let actif = true;

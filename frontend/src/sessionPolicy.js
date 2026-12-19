@@ -1,16 +1,16 @@
-// F2/F8 : persistance de session par onglet et navigation selon rôle/portée.
-
+// Browser sessions retain only non-secret display metadata. The credential is
+// carried by a same-origin HttpOnly cookie and is never exposed to JavaScript.
 import { peutAccederF5 } from "./operationsPreuvesPolicy.js";
 
-export const CLE_SESSION = "coffre-fort.session.v1";
+export const CLE_SESSION = "coffre-fort.session-metadata.v2";
 
 const PORTEES_CONNUES = new Set(["COMPLETE", "CONSULTATION"]);
 const ROLES_PREUVES = new Set(["DEPOSANT", "ENQUETEUR"]);
 const ROLES_AUDIT = new Set(["AUDITEUR", "ADMINISTRATEUR"]);
-
-const PAGE_BIOMETRIE = { id: "biometrie", titre: "Biométrie", icone: "fingerprint" };
+const PAGE_BIOMETRIE = { id: "biometrie", titre: "Authentification", icone: "fingerprint" };
 const PAGE_PORTAIL = { id: "portail", titre: "Portail agent", icone: "key" };
 const PAGE_ENROLEMENT = { id: "enrolement", titre: "Enrôlement", icone: "user" };
+const PAGE_DOSSIERS = { id: "dossiers", titre: "Dossiers", icone: "folder" };
 const PAGE_DEGRADE = { id: "degrade", titre: "Mode dégradé", icone: "lock" };
 const PAGE_PREUVES = { id: "preuves", titre: "Preuves", icone: "shield" };
 const PAGE_F5 = { id: "f5", titre: "Transfert et export", icone: "download" };
@@ -24,99 +24,103 @@ function stockageSession() {
   }
 }
 
-function dureeSecondes(session) {
-  const brute = session?.expireDans ?? session?.expire_dans;
-  const duree = Number(brute);
-  return Number.isFinite(duree) && duree > 0 ? duree : null;
-}
-
-function expirationDepuisJwt(session) {
-  const exp = Number(session?.charge?.exp);
-  return Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
+function chargeDepuisReponse(session) {
+  if (session?.charge && typeof session.charge === "object" && session.charge.sub) {
+    const exp = Number(session.charge.exp);
+    if (Number.isFinite(exp) && exp > 0) return session.charge;
+  }
+  const expiration = session?.expireA || session?.expire_a;
+  const agentId = session?.agentId || session?.agent_id;
+  const portee = session?.portee;
+  const exp = Number.isFinite(Date.parse(expiration))
+    ? Math.floor(Date.parse(expiration) / 1000)
+    : null;
+  if (!agentId || !session?.role || !portee || !exp) return null;
+  return {
+    sub: agentId,
+    role: session.role,
+    portee: session.portee,
+    exp,
+    acces_alternatif: session.portee === "CONSULTATION",
+  };
 }
 
 export function normaliserSession(session, maintenant = Date.now()) {
-  if (
-    !session ||
-    typeof session !== "object" ||
-    typeof session.jeton !== "string" ||
-    !session.jeton
-  ) {
-    return null;
-  }
-  const duree = dureeSecondes(session);
-  let expireA = Number(session.expireA);
-  if (!Number.isFinite(expireA) || expireA <= 0) {
-    expireA = duree !== null ? maintenant + duree * 1000 : expirationDepuisJwt(session);
-  }
-  if (!Number.isFinite(expireA) || expireA <= 0) return null;
+  if (!session || typeof session !== "object") return null;
+  const charge = chargeDepuisReponse(session);
+  if (!charge) return null;
+  const expireA = Number.isFinite(Number(session.expireA))
+    ? Number(session.expireA)
+    : Number(charge.exp) * 1000;
+  if (!Number.isFinite(expireA) || expireA <= maintenant) return null;
   return {
-    ...session,
-    ...(duree !== null ? { expireDans: duree } : {}),
+    active: true,
+    role: session.role || charge.role,
+    pseudonyme: typeof session.pseudonyme === "string" ? session.pseudonyme : "",
+    agentId: session.agentId || charge.sub,
+    portee: session.portee || charge.portee,
+    expireDans: Number(session.expireDans ?? session.expire_dans) || Math.max(0, Math.floor((expireA - maintenant) / 1000)),
     expireA,
+    charge,
   };
 }
 
 export function sessionValide(session, maintenant = Date.now()) {
-  if (!session || typeof session !== "object") return false;
-  if (typeof session.jeton !== "string" || !session.jeton) return false;
-  if (typeof session.role !== "string" || !session.role) return false;
-  if (typeof session.pseudonyme !== "string") return false;
-  if (!session.charge || typeof session.charge !== "object") return false;
-  if (typeof session.charge.sub !== "string" || !session.charge.sub) return false;
-  if (!PORTEES_CONNUES.has(session.charge.portee)) return false;
-  if (session.charge.role !== session.role) return false;
-  if (typeof session.portee === "string" && session.portee !== session.charge.portee) {
-    return false;
-  }
-  const expireA = Number(session.expireA);
-  return Number.isFinite(expireA) && expireA > maintenant;
+  const n = normaliserSession(session, maintenant);
+  return Boolean(
+    n &&
+      typeof n.role === "string" &&
+      n.role.length > 0 &&
+      typeof n.agentId === "string" &&
+      n.agentId.length > 0 &&
+      PORTEES_CONNUES.has(n.charge.portee) &&
+      n.charge.role === n.role &&
+      n.expireA > maintenant,
+  );
 }
 
-export function enregistrerSession(
-  session,
-  stockage = stockageSession(),
-  maintenant = Date.now(),
-) {
+export function enregistrerSession(session, stockage = stockageSession(), maintenant = Date.now()) {
   const normalisee = normaliserSession(session, maintenant);
   if (!normalisee || !sessionValide(normalisee, maintenant)) return null;
+  // The token is intentionally never serialized in browser storage.
+  const metadata = { ...normalisee };
+  delete metadata.jeton;
   try {
-    stockage?.setItem(CLE_SESSION, JSON.stringify(normalisee));
+    stockage?.setItem(CLE_SESSION, JSON.stringify(metadata));
   } catch {
-    // Le stockage peut être indisponible ou plein ; la session reste active
-    // dans l'onglet courant.
+    // The HttpOnly cookie remains the source of authentication.
   }
   return normalisee;
 }
 
 export function chargerSession(stockage = stockageSession(), maintenant = Date.now()) {
   if (!stockage) return null;
-  let donnees;
   try {
-    const brut = stockage.getItem(CLE_SESSION);
-    if (!brut) return null;
-    donnees = JSON.parse(brut);
+    const raw = stockage.getItem(CLE_SESSION);
+    if (!raw) return null;
+    const metadata = JSON.parse(raw);
+    const normalisee = normaliserSession(metadata, maintenant);
+    if (!normalisee || !sessionValide(normalisee, maintenant)) {
+      effacerSession(stockage);
+      return null;
+    }
+    return normalisee;
   } catch {
     effacerSession(stockage);
     return null;
   }
-  if (!sessionValide(donnees, maintenant)) {
-    effacerSession(stockage);
-    return null;
-  }
-  return donnees;
 }
 
 export function effacerSession(stockage = stockageSession()) {
   try {
     stockage?.removeItem(CLE_SESSION);
   } catch {
-    // Rien à effacer si le stockage est inaccessible.
+    // Nothing to remove when storage is unavailable.
   }
 }
 
 export function estSessionComplete(session) {
-  return Boolean(session?.jeton && session?.charge?.portee === "COMPLETE");
+  return Boolean(sessionValide(session) && session?.charge?.portee === "COMPLETE");
 }
 
 export function peutAdministrerAgents(session) {
@@ -124,11 +128,7 @@ export function peutAdministrerAgents(session) {
 }
 
 export function peutConsulterPreuves(session) {
-  return Boolean(
-    session?.jeton &&
-      ROLES_PREUVES.has(session?.role) &&
-      PORTEES_CONNUES.has(session?.charge?.portee),
-  );
+  return Boolean(sessionValide(session) && ROLES_PREUVES.has(session.role));
 }
 
 export function peutDeposerPreuves(session) {
@@ -149,7 +149,7 @@ export function pagesPourSession(session, maintenant = Date.now()) {
     pages.push(PAGE_DEGRADE);
     return pages;
   }
-  if (peutAdministrerAgents(session)) pages.push(PAGE_ENROLEMENT);
+  if (peutAdministrerAgents(session)) pages.push(PAGE_ENROLEMENT, PAGE_DOSSIERS);
   pages.push(PAGE_DEGRADE);
   if (peutConsulterPreuves(session)) pages.push(PAGE_PREUVES);
   if (peutAccederF5(session)) pages.push(PAGE_F5);

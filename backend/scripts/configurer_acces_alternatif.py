@@ -57,10 +57,14 @@ def main() -> int:
     analyseur.add_argument("--agent-id", required=True)
     analyseur.add_argument(
         "--mot-de-passe",
-        default=os.getenv("DEMO_PASSWORD", "demo-password"),
+        default=os.getenv("DEMO_PASSWORD") or None,
+        help="Secret fourni par l'opérateur (aucune valeur de démonstration par défaut).",
     )
     analyseur.add_argument("--secret", default=None)
     arguments = analyseur.parse_args()
+    if not arguments.mot_de_passe or len(arguments.mot_de_passe) < 16:
+        print("Fournir --mot-de-passe d'au moins 16 caractères.", file=sys.stderr)
+        return 2
 
     try:
         agent, mot_de_passe, secret = configurer(

@@ -1,0 +1,8 @@
+services:
+  backend:
+    volumes:
+      - ./frontend/public/demo:/app/demo:ro
+  frontend:
+    build:
+      args:
+        VITE_DEMO_ENABLED: "true"

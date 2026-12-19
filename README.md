@@ -1,4 +1,8 @@
 # Coffre-fort-num-rique-de-preuves
+
+## Hardening branch
+
+The separate branch `hardening/app-readiness` adds case-scoped evidence access, HttpOnly sessions, non-exportable browser key storage, demo isolation, bounded multipart handling and a Let's Encrypt/Caddy HTTPS overlay. See `HARDENING.md` before deployment. This branch still requires approved retention and governance/legal inputs and is not CNDP-certified.
 Un coffre-fort numérique qui protège les preuves judiciaires et prouve quelle personne réelle a agi, grâce à son visage et à son empreinte digitale.
 
 Projet académique de l’ENSET Mohammedia. Le projet vise à protéger les preuves judiciaires numériques et à tracer les opérations effectuées sur celles-ci.

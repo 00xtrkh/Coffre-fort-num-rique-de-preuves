@@ -16,10 +16,11 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./frontend/public/demo:/app/demo:ro
       - proof_storage:/app/storage
       - insightface_models:/app/models/insightface
       - audit_anchors:/app/anchors:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     depends_on:
       db:
         condition: service_healthy
@@ -34,8 +35,12 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_DEMO_ENABLED: ${VITE_DEMO_ENABLED:-false}
     ports:
       - "127.0.0.1:5173:80"
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m
     depends_on:
       backend:
         condition: service_healthy

@@ -1,7 +1,7 @@
 async function reponseJson(url, session, fetchImpl = fetch) {
   const response = await fetchImpl(url, {
     method: "GET",
-    headers: { Authorization: `Bearer ${session?.jeton || ""}` },
+    credentials: "same-origin",
   });
   const donnees = await response.json().catch(() => ({}));
   if (!response.ok) {

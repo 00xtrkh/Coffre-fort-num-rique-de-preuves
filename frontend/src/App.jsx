@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import AuthentificationBiometrie from "./AuthentificationBiometrie.jsx";
 import Enrolement from "./Enrolement.jsx";
+import Dossiers from "./Dossiers.jsx";
 import ModeDegrade from "./ModeDegrade.jsx";
 import OperationsPreuves from "./OperationsPreuves.jsx";
 import AuditVerification from "./AuditVerification.jsx";
@@ -26,6 +27,7 @@ export default function App() {
     : "biometrie";
 
   const deconnecter = useCallback(() => {
+    void fetch("/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
     effacerSession();
     setSession(null);
     setOnglet("biometrie");
@@ -61,6 +63,32 @@ export default function App() {
     programmerExpiration();
     return () => clearTimeout(minuteur);
   }, [session, deconnecter]);
+
+  useEffect(() => {
+    let actif = true;
+    fetch("/auth/session", { credentials: "same-origin" })
+      .then(async (reponse) => {
+        if (!reponse.ok) return null;
+        return reponse.json();
+      })
+      .then((donnees) => {
+        if (!actif) return;
+        if (donnees) {
+          const sessionVerifiee = enregistrerSession(donnees);
+          setSession(sessionVerifiee);
+        } else {
+          effacerSession();
+          setSession(null);
+        }
+      })
+      .catch(() => {
+        if (actif) {
+          effacerSession();
+          setSession(null);
+        }
+      });
+    return () => { actif = false; };
+  }, []);
 
   useEffect(() => {
     let actif = true;
@@ -144,12 +172,13 @@ export default function App() {
           )}
           {ongletActif === "portail" && <PortailAgent />}
           {ongletActif === "enrolement" && <Enrolement session={session} />}
-          {ongletActif === "degrade" && (
-            <ModeDegrade session={session} onSession={appliquerSession} />
-          )}
+          {ongletActif === "dossiers" && <Dossiers session={session} />}
           {ongletActif === "preuves" && <Preuves session={session} />}
           {ongletActif === "f5" && <OperationsPreuves session={session} />}
           {ongletActif === "audit" && <AuditVerification session={session} />}
+          <div hidden={ongletActif !== "degrade"}>
+            <ModeDegrade session={session} onSession={appliquerSession} />
+          </div>
         </main>
       </div>
     </div>

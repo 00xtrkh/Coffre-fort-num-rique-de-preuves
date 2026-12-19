@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, HTTPException, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
@@ -27,6 +27,7 @@ from ..securite.limitation import limiter, verifier_limite_agent
 from ..securite.mot_de_passe import verifier as verifier_mot_de_passe
 from ..securite.nonces import consommer_defi
 from ..securite.rbac import exiger_role
+from ..securite.sessions import cookie_mode, set_session_cookie
 from ..securite.signatures import verifier_signature
 from ..securite.totp import pas_valide
 from ..stockage.database import (
@@ -66,9 +67,11 @@ class ReponseDecision(BaseModel):
 
 
 class ReponseSession(BaseModel):
-    jeton: str
     type: str = "Bearer"
+    jeton: str | None = None
     expire_dans: int
+    expire_a: datetime
+    agent_id: str
     portee: str
     role: str
     pseudonyme: str
@@ -335,6 +338,7 @@ def verifier_session(
     signature: Annotated[str, Form()],
     mot_de_passe: Annotated[str, Form()],
     code_totp: Annotated[str, Form()],
+    response: Response,
     db: Annotated[Session, Depends(get_db)],
 ) -> ReponseSession:
     verifier_limite_agent("auth_alt_verifier_agent", agent_id, 10, 60)
@@ -364,7 +368,8 @@ def verifier_session(
 
     message = nonce_bytes
     if not verifier_signature(agent.cle_publique, message, signature_bytes):
-        _refuser(db, agent, demande.id, incrementer=True)
+        # Sans preuve de possession, ne pas laisser verrouiller le compte cible.
+        _refuser(db, agent, demande.id, incrementer=False)
     if not verifier_mot_de_passe(acces.mot_de_passe_hash, mot_de_passe):
         _refuser(db, agent, demande.id, incrementer=True)
 
@@ -419,9 +424,13 @@ def verifier_session(
         },
     )
     _journaliser_et_valider(db, agent, "ACCES_ALTERNATIF_OK", demande.id)
+    if cookie_mode():
+        set_session_cookie(response, jeton, duree)
     return ReponseSession(
-        jeton=jeton,
+        jeton=None if cookie_mode() else jeton,
         expire_dans=duree,
+        expire_a=datetime.now(UTC) + timedelta(seconds=duree),
+        agent_id=agent.id,
         portee=PORTEE_CONSULTATION,
         role=agent.role.nom,
         pseudonyme=agent.pseudonyme,

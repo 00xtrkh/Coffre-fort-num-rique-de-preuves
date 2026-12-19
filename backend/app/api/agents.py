@@ -193,7 +193,8 @@ async def enroler_agent(
                     iv=iv,
                 )
             )
-        agent.statut = "ACTIF"
+        # L'agent reste en attente jusqu'à sa première authentification réussie,
+        # qui prouve la possession de la clé privée liée à cette clé publique.
         db.flush()
         journaliser(db, administrateur, "ENROLEMENT", agent.id, commit=False)
         db.commit()

@@ -191,7 +191,7 @@ def test_enrolement_f1_journalise_une_seule_fois(monkeypatch) -> None:
     assert response.status_code == 201, response.text
     agent_id = response.json()["id"]
     with SessionLocal() as db:
-        assert db.get(Agent, agent_id).statut == "ACTIF"
+        assert db.get(Agent, agent_id).statut == "EN_ENROLEMENT"
         nombre_evenements = db.scalar(
             select(func.count())
             .select_from(JournalAudit)

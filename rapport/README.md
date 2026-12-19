@@ -1,6 +1,10 @@
 # Rapport ICCN-09 — version 1.0.0
 
-Le document final est `Rapport_Coffre-fort_numerique_de_preuves.docx`.
+Le rapport final est disponible en deux formats :
+
+- Word éditable : `Rapport_Coffre-fort_numerique_de_preuves.docx`.
+- PDF : `Rapport_Coffre-fort_numerique_de_preuves.pdf` (58 pages).
+
 Il remplit directement le modèle PFM v2.0.0, conserve son logo et ses titres,
 et contient 21 figures, 9 tableaux légendés et le tableau des abréviations.
 
@@ -18,7 +22,7 @@ et l'interception locale utilisée pour les captures sont documentés.
 
 ## Régénération
 
-Depuis `main/`, avec un interpréteur disposant des dépendances :
+Depuis la racine du dépôt, avec un interpréteur disposant des dépendances :
 
 ```sh
 python rapport/generer_figures.py
@@ -41,8 +45,21 @@ python rapport/verifier_rapport.py /tmp/opencode/rapport_actualise.docx \
 ```
 
 Après contrôle visuel, le Word actualisé peut remplacer le document final.
-Le PDF de contrôle reste **hors dépôt**, sans versionnement ni publication
-automatique. Aucun script ne réalise de commit ou de push.
+Les PDF de contrôle temporaires restent **hors dépôt**. La version PDF finale
+demandée est conservée dans `rapport/`, à côté du Word. Pour la réexporter
+sans modifier le document Word :
+
+```sh
+/usr/bin/python3 rapport/actualiser_champs.py \
+  rapport/Rapport_Coffre-fort_numerique_de_preuves.docx \
+  /tmp/opencode/rapport_pdf_export.docx \
+  --pdf rapport/Rapport_Coffre-fort_numerique_de_preuves.pdf
+python rapport/verifier_rapport.py \
+  rapport/Rapport_Coffre-fort_numerique_de_preuves.docx \
+  --pdf rapport/Rapport_Coffre-fort_numerique_de_preuves.pdf
+```
+
+Aucun script ne réalise de commit ou de push.
 
 `preparer_contenu.py` est un outil de migration éditoriale ponctuelle depuis
 l'ancien rapport. Il n'est pas nécessaire à la régénération : les modules
